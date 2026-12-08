@@ -308,6 +308,13 @@ export default function ExpenseListPage() {
             <i className="fa-solid fa-broom me-1"></i> Erase All
           </button>
           <button
+            className="btn btn-outline-warning"
+            onClick={() => navigate('/rent-history')}
+            title="View All Rent History & Ledger"
+          >
+            <i className="fa-solid fa-house-chimney-user me-1"></i> Rent History (58)
+          </button>
+          <button
             className="btn btn-outline-success"
             onClick={() => navigate('/bulk-import-export')}
             title="Bulk Data Import & Export"

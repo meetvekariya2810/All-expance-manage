@@ -164,7 +164,7 @@ const getFundById = async (req, res) => {
 // POST /api/funds
 const createFund = async (req, res) => {
   try {
-    const { amount, person_name, fund_date, notes } = req.body;
+    const { amount, person_name, fund_date, notes, assigned_user } = req.body;
 
     // Backend Validation
     const parsedAmount = parseFloat(amount);
@@ -191,6 +191,18 @@ const createFund = async (req, res) => {
 
     const fundId = await generateFundId();
     const creatorName = req.user.name || req.user.username || 'Admin';
+    let targetUserId = req.user.id;
+    let targetUserName = creatorName;
+
+    if (req.user.role === 'admin' && assigned_user && assigned_user !== 'self') {
+      const foundUser = await User.findOne({
+        $or: [{ _id: assigned_user }, { id: assigned_user }, { username: assigned_user }]
+      });
+      if (foundUser) {
+        targetUserId = foundUser._id || foundUser.id;
+        targetUserName = foundUser.name;
+      }
+    }
 
     const newFund = new Fund({
       fund_id: fundId,
@@ -198,8 +210,8 @@ const createFund = async (req, res) => {
       person_name: person_name.trim(),
       fund_date: fund_date.slice(0, 10),
       notes: (notes || '').trim(),
-      user_id: req.user.id,
-      user_name: creatorName,
+      user_id: targetUserId,
+      user_name: targetUserName,
       created_by: creatorName
     });
 
@@ -249,7 +261,7 @@ const updateFund = async (req, res) => {
       return res.status(403).json({ success: false, message: 'Permission denied: Cannot edit this fund.' });
     }
 
-    const { amount, person_name, fund_date, notes } = req.body;
+    const { amount, person_name, fund_date, notes, assigned_user } = req.body;
 
     const oldAmount = fund.amount;
     let newAmount = oldAmount;

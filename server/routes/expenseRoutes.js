@@ -8,7 +8,10 @@ const {
   deleteExpense,
   bulkDeleteExpenses,
   clearAllExpenses,
-  importExpenses
+  importExpenses,
+  getRentHistory,
+  generateHarshRent,
+  exportRentHistoryExcel
 } = require('../controllers/expenseController');
 const {
   getTemplateExcel,
@@ -35,6 +38,11 @@ router.get('/import/history', getImportHistory);
 router.get('/import/history/:batchId', getImportBatchDetails);
 router.get('/export/excel', exportExpensesExcel);
 router.get('/export/csv', exportExpensesCSV);
+
+// Rent History & Generation Endpoints
+router.get('/rent-history', getRentHistory);
+router.get('/rent-history/excel', exportRentHistoryExcel);
+router.post('/generate-harsh-rent', generateHarshRent);
 
 // Standard Expense Endpoints
 router.get('/', getExpenses);

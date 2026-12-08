@@ -17,6 +17,7 @@ import ExpenseMonitoringPage from '../pages/ExpenseMonitoringPage';
 import FundListPage from '../pages/FundListPage';
 import SettlementPage from '../pages/SettlementPage';
 import BulkImportExportPage from '../pages/BulkImportExportPage';
+import RentHistoryPage from '../pages/RentHistoryPage';
 
 // Component to protect all Private/Dashboard routes
 const ProtectedRoute = ({ children }) => {
@@ -75,6 +76,7 @@ export default function AppRoutes() {
         <Route path="/expenses/new" element={<ExpenseEntryPage />} />
         <Route path="/expenses/edit/:id" element={<ExpenseEntryPage />} />
         <Route path="/funds" element={<FundListPage />} />
+        <Route path="/rent-history" element={<RentHistoryPage />} />
         <Route path="/settlements" element={<SettlementPage />} />
         <Route path="/reports" element={<ReportsPage />} />
         <Route path="/budget" element={<BudgetPage />} />

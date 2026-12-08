@@ -21,6 +21,9 @@ export default function DashboardPage() {
   const navigate = useNavigate();
 
   const [selectedUserScope, setSelectedUserScope] = useState('all');
+  const [selectedMonth, setSelectedMonth] = useState(() => localStorage.getItem('dashboard_report_month') || '2026-10');
+  const [trendYear, setTrendYear] = useState(2026);
+  const [categoryScope, setCategoryScope] = useState('all');
   const [metrics, setMetrics] = useState(null);
   const [loading, setLoading] = useState(true);
 
@@ -33,7 +36,7 @@ export default function DashboardPage() {
   const fetchDashboardData = useCallback(async () => {
     setLoading(true);
     try {
-      const params = {};
+      const params = { month: selectedMonth };
       if (isAdmin && selectedUserScope !== 'all') {
         params.person = selectedUserScope;
       }
@@ -46,14 +49,21 @@ export default function DashboardPage() {
     } finally {
       setLoading(false);
     }
-  }, [isAdmin, selectedUserScope]);
+  }, [isAdmin, selectedUserScope, selectedMonth]);
 
   useEffect(() => {
     fetchDashboardData();
 
     const handleRefresh = () => fetchDashboardData();
+    const handleMonthChange = (e) => {
+      if (e?.detail) setSelectedMonth(e.detail);
+    };
     window.addEventListener('app:refresh', handleRefresh);
-    return () => window.removeEventListener('app:refresh', handleRefresh);
+    window.addEventListener('app:month-change', handleMonthChange);
+    return () => {
+      window.removeEventListener('app:refresh', handleRefresh);
+      window.removeEventListener('app:month-change', handleMonthChange);
+    };
   }, [fetchDashboardData]);
 
   const handleDeleteExpense = async (exp) => {
@@ -226,7 +236,7 @@ export default function DashboardPage() {
                 ₹{totalFunds.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </div>
               <div className="small text-muted" style={{ fontSize: '0.8rem' }}>
-                {metrics?.totalFundTransactions || 1} deposit entries in Atlas
+                {metrics?.totalFundTransactions ?? 0} deposit entries in Atlas
               </div>
             </div>
 
@@ -265,7 +275,7 @@ export default function DashboardPage() {
                 ₹{totalSpending.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </div>
               <div className="small text-muted" style={{ fontSize: '0.8rem' }}>
-                {metrics?.totalTransactions || 81} expense records in Atlas
+                {metrics?.totalTransactions ?? 0} expense records in Atlas
               </div>
             </div>
 
@@ -588,16 +598,20 @@ export default function DashboardPage() {
                   Monthly Expense Trend
                 </h6>
               </div>
-              <div
-                className="d-flex align-items-center gap-1 px-2 py-0 rounded border small text-muted"
-                style={{ fontSize: '0.75rem', cursor: 'pointer', background: 'var(--hover-bg, #f8fafc)' }}
+              <select
+                aria-label="Monthly Trend Year"
+                value={trendYear}
+                onChange={(e) => setTrendYear(Number(e.target.value))}
+                className="px-2 py-0 rounded border small text-muted"
+                style={{ fontSize: '0.75rem', cursor: 'pointer', background: 'var(--hover-bg, #f8fafc)', outline: 'none' }}
               >
-                <span>2026</span>
-                <i className="fa-solid fa-chevron-down" style={{ fontSize: '0.65rem' }}></i>
-              </div>
+                <option value={2026}>2026</option>
+                <option value={2025}>2025</option>
+                <option value={2024}>2024</option>
+              </select>
             </div>
             <div style={{ height: '230px', width: '100%' }}>
-              <MonthlyTrendLineChart data={metrics?.monthlyTrend} />
+              <MonthlyTrendLineChart data={metrics?.monthlyTrend} year={trendYear} />
             </div>
           </div>
         </div>
@@ -612,16 +626,22 @@ export default function DashboardPage() {
                   Expense by Category
                 </h6>
               </div>
-              <div
-                className="d-flex align-items-center gap-1 px-2 py-0 rounded border small text-muted"
-                style={{ fontSize: '0.75rem', cursor: 'pointer', background: 'var(--hover-bg, #f8fafc)' }}
+              <select
+                aria-label="Category Breakdown Scope"
+                value={categoryScope}
+                onChange={(e) => setCategoryScope(e.target.value)}
+                className="px-2 py-0 rounded border small text-muted"
+                style={{ fontSize: '0.75rem', cursor: 'pointer', background: 'var(--hover-bg, #f8fafc)', outline: 'none' }}
               >
-                <span>This Month</span>
-                <i className="fa-solid fa-chevron-down" style={{ fontSize: '0.65rem' }}></i>
-              </div>
+                <option value="all">All Time</option>
+                <option value="month">This Month</option>
+              </select>
             </div>
             <div style={{ height: '230px', width: '100%' }}>
-              <CategoryDoughnutChart data={metrics?.categoryBreakdown} total={totalSpending} />
+              <CategoryDoughnutChart
+                data={categoryScope === 'month' ? metrics?.monthlyCategoryBreakdown : metrics?.categoryBreakdown}
+                total={categoryScope === 'month' ? monthlySpending : totalSpending}
+              />
             </div>
           </div>
         </div>
@@ -668,6 +688,7 @@ export default function DashboardPage() {
                           style={{ cursor: 'pointer', borderBottom: '1px solid var(--border-color, #f1f5f9)' }}
                           onClick={() => {
                             if (!isFund) setSelectedExpense(t);
+                            else navigate('/funds');
                           }}
                         >
                           <td className="py-2 px-2 text-nowrap">

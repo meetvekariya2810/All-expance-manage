@@ -1,0 +1,485 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import { expenseService } from '../services/expenseService';
+import { fundService } from '../services/fundService';
+import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
+import { formatINR, formatDate } from '../utils/constants';
+import RentEntryModal from '../components/RentEntryModal';
+
+export default function RentHistoryPage() {
+  const { user, isAdmin } = useAuth();
+  const { showToast } = useToast();
+
+  const [rents, setRents] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
+  const [totalAmount, setTotalAmount] = useState(0);
+  const [totalCount, setTotalCount] = useState(0);
+  const [breakdown, setBreakdown] = useState({
+    sangram: { count: 0, total: 0 },
+    aditya: { count: 0, total: 0 },
+    office: { count: 0, total: 0 },
+    jignesh: { count: 0, total: 0 },
+    lakkad: { count: 0, total: 0 },
+    other: { count: 0, total: 0 }
+  });
+
+  // Filters & search
+  const [searchTerm, setSearchTerm] = useState('');
+  const [rentTypeFilter, setRentTypeFilter] = useState('all');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  const [personFilter, setPersonFilter] = useState(isAdmin ? 'harsh' : 'all');
+
+  // Modals
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingRent, setEditingRent] = useState(null);
+
+  const fetchRentHistory = useCallback(async () => {
+    setLoading(true);
+    try {
+      const params = {};
+      if (searchTerm.trim()) params.search = searchTerm.trim();
+      if (rentTypeFilter !== 'all') params.rent_type = rentTypeFilter;
+      if (startDate) params.startDate = startDate;
+      if (endDate) params.endDate = endDate;
+      if (isAdmin && personFilter !== 'all') params.person = personFilter;
+
+      const data = await expenseService.getRentHistory(params);
+      if (data.success) {
+        setRents(data.rents || []);
+        setTotalAmount(data.totalAmount || 0);
+        setTotalCount(data.totalCount || 0);
+        if (data.breakdown) setBreakdown(data.breakdown);
+      }
+    } catch (err) {
+      console.error('Error fetching rent history:', err);
+      showToast('Failed to load rent history.', 'error');
+    } finally {
+      setLoading(false);
+    }
+  }, [searchTerm, rentTypeFilter, startDate, endDate, personFilter, isAdmin, showToast]);
+
+  useEffect(() => {
+    fetchRentHistory();
+
+    const handleRefresh = () => fetchRentHistory();
+    window.addEventListener('app:refresh', handleRefresh);
+    return () => window.removeEventListener('app:refresh', handleRefresh);
+  }, [fetchRentHistory]);
+
+  const handleSyncAll = async () => {
+    setSyncing(true);
+    try {
+      const res = await expenseService.generateHarshRent();
+      showToast(res.message || 'Verified all Harsh rent credit entries in Funds / Money In.', 'success');
+      window.dispatchEvent(new Event('app:refresh'));
+      await fetchRentHistory();
+    } catch (err) {
+      showToast(err.response?.data?.message || 'Sync failed.', 'error');
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const handleDeleteRent = async (rent) => {
+    const id = rent._id || rent.id || rent.fund_id;
+    const confirmMsg = `Delete Rent Credit "${rent.fund_id || rent.expense_id}"?\n\nParty: ${rent.person_name || rent.title}\nAmount: +₹${(parseFloat(rent.amount) || 0).toLocaleString('en-IN')}\nDate: ${rent.fund_date || rent.expense_date}\n\nThis removes the entry from Funds / Money In. Click OK to confirm.`;
+    if (!window.confirm(confirmMsg)) return;
+
+    try {
+      const res = await fundService.deleteFund(id);
+      showToast(res?.message || 'Rent fund entry deleted.', 'success');
+      window.dispatchEvent(new Event('app:refresh'));
+      await fetchRentHistory();
+    } catch (err) {
+      showToast(err.response?.data?.message || 'Failed to delete rent entry.', 'error');
+    }
+  };
+
+  const exportRentCSV = () => {
+    if (!rents.length) {
+      showToast('No rent records to export.', 'info');
+      return;
+    }
+    const headers = ['Entry ID', 'Date', 'Rent Type', 'Title', 'Vendor / Landlord', 'Amount (INR)', 'Payment Method', 'Notes'];
+    const rows = rents.map(r => [
+      `"${r.expense_id || ''}"`,
+      `"${r.expense_date || ''}"`,
+      `"${r.rent_type || ''}"`,
+      `"${r.title || ''}"`,
+      `"${r.vendor || ''}"`,
+      r.amount || 0,
+      `"${r.payment_method || ''}"`,
+      `"${(r.notes || '').replace(/"/g, '""')}"`
+    ]);
+
+    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement('a');
+    link.setAttribute('href', encodedUri);
+    link.setAttribute('download', `Harsh_Rent_History_${new Date().toISOString().slice(0, 10)}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    showToast('Rent history exported to CSV.', 'success');
+  };
+
+  const handleExportExcel = async () => {
+    try {
+      showToast('Generating Master Rent Excel Workbook...', 'info');
+      await expenseService.exportRentExcel();
+      showToast('Harsh Rent History Excel workbook downloaded successfully!', 'success');
+    } catch (err) {
+      showToast('Failed to download Excel file: ' + err.message, 'error');
+    }
+  };
+
+  const getRentTypeBadgeClass = (rent) => {
+    const text = `${rent.rent_type || ''} ${rent.title || ''}`.toLowerCase();
+    if (text.includes('sangram')) return 'bg-primary text-white';
+    if (text.includes('aditya')) return 'bg-info text-dark';
+    if (text.includes('jignesh')) return 'bg-warning text-dark';
+    if (text.includes('lakkad')) return 'bg-purple text-white';
+    return 'bg-secondary text-white';
+  };
+
+  return (
+    <div className="container-fluid px-3 px-md-4 py-4">
+      {/* Page Title & Actions */}
+      <div className="d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-3 mb-4">
+        <div>
+          <div className="d-flex align-items-center gap-2">
+            <h3 className="fw-bold mb-0" style={{ color: 'var(--text-main, #0f172a)' }}>Rent History & Ledger</h3>
+            <span className="badge bg-success px-2 py-1" style={{ fontSize: '0.75rem' }}>
+              Money In / Funds
+            </span>
+          </div>
+          <p className="text-muted small mb-0 mt-1">
+            Audit ledger of all incoming rent credits (Funds / Money In) — tracked separately from Expenses
+          </p>
+        </div>
+
+        <div className="d-flex align-items-center gap-2 flex-wrap">
+          <button
+            className="btn btn-primary d-flex align-items-center gap-2 px-3 py-2 rounded-3 shadow-sm"
+            onClick={() => { setEditingRent(null); setIsModalOpen(true); }}
+            style={{ background: 'linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)', border: 'none' }}
+          >
+            <i className="fa-solid fa-circle-plus"></i>
+            <span className="fw-semibold">Generate / Add Rent Entry</span>
+          </button>
+
+          <button
+            className="btn btn-outline-info d-flex align-items-center gap-2 px-3 py-2 rounded-3"
+            onClick={handleSyncAll}
+            disabled={syncing}
+            title="Re-sync all 58 historical rent records from Harsh CSV dataset"
+          >
+            {syncing ? (
+              <span className="spinner-border spinner-border-sm" role="status" />
+            ) : (
+              <i className="fa-solid fa-arrows-rotate"></i>
+            )}
+            <span>{syncing ? 'Syncing...' : 'Sync All 58 Entries'}</span>
+          </button>
+
+          <button
+            className="btn btn-outline-success d-flex align-items-center gap-2 px-3 py-2 rounded-3 shadow-sm"
+            onClick={handleExportExcel}
+            title="Download multi-sheet Excel workbook with summary, stream breakdowns, and audit ledger"
+          >
+            <i className="fa-solid fa-file-excel text-success"></i>
+            <span className="fw-semibold">Export Excel (.xlsx)</span>
+          </button>
+
+          <button
+            className="btn btn-outline-light d-flex align-items-center gap-2 px-3 py-2 rounded-3"
+            onClick={exportRentCSV}
+          >
+            <i className="fa-solid fa-file-csv text-success"></i>
+            <span>Export CSV</span>
+          </button>
+        </div>
+      </div>
+
+      {/* KPI Cards Grid */}
+      <div className="row g-3 mb-4">
+        {/* Total Rent Received */}
+        <div className="col-12 col-sm-6 col-xl">
+          <div className="glass-card stat-card p-3 rounded-4 h-100" style={{ borderLeft: '4px solid #10b981' }}>
+            <div className="d-flex align-items-center justify-content-between mb-2">
+              <span className="text-muted small fw-semibold text-uppercase">Total Rent Received</span>
+              <div className="stat-icon primary p-2 rounded-3">
+                <i className="fa-solid fa-house-chimney-user text-success fs-5"></i>
+              </div>
+            </div>
+            <h4 className="fw-bold mb-1 text-success">+{formatINR(totalAmount)}</h4>
+            <div className="small text-muted d-flex align-items-center gap-1">
+              <span className="badge bg-success-subtle text-success fw-bold">{totalCount} credits</span>
+              <span>in Funds / Money In</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Sangram Transport Rent */}
+        <div className="col-12 col-sm-6 col-xl">
+          <div className="glass-card stat-card p-3 rounded-4 h-100" style={{ borderLeft: '4px solid #0284c7' }}>
+            <div className="d-flex align-items-center justify-content-between mb-2">
+              <span className="text-muted small fw-semibold text-uppercase">Sangram Transport</span>
+              <div className="stat-icon p-2 rounded-3" style={{ background: 'rgba(2, 132, 199, 0.15)' }}>
+                <i className="fa-solid fa-truck text-info fs-5"></i>
+              </div>
+            </div>
+            <h4 className="fw-bold mb-1 text-info">{formatINR(breakdown.sangram?.total || 0)}</h4>
+            <div className="small text-muted">
+              <span className="badge bg-info-subtle text-info fw-bold">{breakdown.sangram?.count || 0} entries</span>
+              <span className="ms-1">Transport Rent</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Aditya Trans Solutions */}
+        <div className="col-12 col-sm-6 col-xl">
+          <div className="glass-card stat-card p-3 rounded-4 h-100" style={{ borderLeft: '4px solid #06b6d4' }}>
+            <div className="d-flex align-items-center justify-content-between mb-2">
+              <span className="text-muted small fw-semibold text-uppercase">Aditya Trans</span>
+              <div className="stat-icon p-2 rounded-3" style={{ background: 'rgba(6, 182, 212, 0.15)' }}>
+                <i className="fa-solid fa-building text-cyan fs-5" style={{ color: '#06b6d4' }}></i>
+              </div>
+            </div>
+            <h4 className="fw-bold mb-1" style={{ color: '#06b6d4' }}>{formatINR(breakdown.aditya?.total || 0)}</h4>
+            <div className="small text-muted">
+              <span className="badge bg-cyan-subtle fw-bold" style={{ color: '#06b6d4', background: 'rgba(6, 182, 212, 0.2)' }}>
+                {breakdown.aditya?.count || 0} entries
+              </span>
+              <span className="ms-1">Office Rent</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Office Rent (General) */}
+        <div className="col-12 col-sm-6 col-xl">
+          <div className="glass-card stat-card p-3 rounded-4 h-100" style={{ borderLeft: '4px solid #8b5cf6' }}>
+            <div className="d-flex align-items-center justify-content-between mb-2">
+              <span className="text-muted small fw-semibold text-uppercase">Office Rent</span>
+              <div className="stat-icon p-2 rounded-3" style={{ background: 'rgba(139, 92, 246, 0.15)' }}>
+                <i className="fa-solid fa-briefcase text-purple fs-5" style={{ color: '#a78bfa' }}></i>
+              </div>
+            </div>
+            <h4 className="fw-bold mb-1" style={{ color: '#a78bfa' }}>{formatINR(breakdown.office?.total || 0)}</h4>
+            <div className="small text-muted">
+              <span className="badge fw-bold" style={{ color: '#a78bfa', background: 'rgba(139, 92, 246, 0.2)' }}>
+                {breakdown.office?.count || 0} entries
+              </span>
+              <span className="ms-1">Reimbursements</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Jigneshbhai & Lakkad */}
+        <div className="col-12 col-sm-6 col-xl">
+          <div className="glass-card stat-card p-3 rounded-4 h-100" style={{ borderLeft: '4px solid #f59e0b' }}>
+            <div className="d-flex align-items-center justify-content-between mb-2">
+              <span className="text-muted small fw-semibold text-uppercase">Jignesh & Lakkad</span>
+              <div className="stat-icon p-2 rounded-3" style={{ background: 'rgba(245, 158, 11, 0.15)' }}>
+                <i className="fa-solid fa-users text-warning fs-5"></i>
+              </div>
+            </div>
+            <h4 className="fw-bold mb-1 text-warning">
+              {formatINR((breakdown.jignesh?.total || 0) + (breakdown.lakkad?.total || 0))}
+            </h4>
+            <div className="small text-muted">
+              <span className="badge bg-warning-subtle text-warning fw-bold">
+                {(breakdown.jignesh?.count || 0) + (breakdown.lakkad?.count || 0)} entries
+              </span>
+              <span className="ms-1">Nov, Dec, Jan Rent</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Filter & Search Bar */}
+      <div className="glass-card p-3 rounded-4 mb-4">
+        <div className="row g-2 align-items-center">
+          {/* Quick Rent Type Filter Tabs */}
+          <div className="col-12 col-lg-5">
+            <div className="d-flex gap-1 overflow-auto pb-1" style={{ scrollbarWidth: 'none' }}>
+              {[
+                { label: 'All Rent', value: 'all', count: totalCount },
+                { label: 'Sangram', value: 'sangram', count: breakdown.sangram?.count || 0 },
+                { label: 'Aditya', value: 'aditya', count: breakdown.aditya?.count || 0 },
+                { label: 'Office', value: 'office', count: breakdown.office?.count || 0 },
+                { label: 'Jigneshbhai', value: 'jignesh', count: breakdown.jignesh?.count || 0 },
+                { label: 'Lakkad', value: 'lakkad', count: breakdown.lakkad?.count || 0 }
+              ].map(tab => (
+                <button
+                  key={tab.value}
+                  type="button"
+                  className={`btn btn-sm text-nowrap rounded-3 px-3 py-1 ${rentTypeFilter === tab.value ? 'btn-primary' : 'btn-outline-secondary'}`}
+                  onClick={() => setRentTypeFilter(tab.value)}
+                  style={{ fontSize: '0.8rem' }}
+                >
+                  {tab.label} ({tab.count})
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Search box */}
+          <div className="col-12 col-sm-6 col-lg-3">
+            <div className="input-group input-group-sm">
+              <span className="input-group-text bg-transparent border-end-0">
+                <i className="fa-solid fa-magnifying-glass text-muted"></i>
+              </span>
+              <input
+                type="text"
+                className="form-control border-start-0"
+                placeholder="Search landlord, notes, ID..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+              />
+            </div>
+          </div>
+
+          {/* Date Range From */}
+          <div className="col-6 col-sm-3 col-lg-2">
+            <input
+              type="date"
+              className="form-control form-control-sm"
+              value={startDate}
+              onChange={(e) => setStartDate(e.target.value)}
+              placeholder="From Date"
+            />
+          </div>
+
+          {/* Date Range To */}
+          <div className="col-6 col-sm-3 col-lg-2">
+            <input
+              type="date"
+              className="form-control form-control-sm"
+              value={endDate}
+              onChange={(e) => setEndDate(e.target.value)}
+              placeholder="To Date"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Rent Records Table */}
+      <div className="glass-card rounded-4 overflow-hidden shadow-sm">
+        <div className="table-responsive">
+          <table className="table table-hover align-middle mb-0" style={{ borderCollapse: 'separate' }}>
+            <thead style={{ background: 'rgba(15, 23, 42, 0.7)', color: '#94a3b8', fontSize: '0.8rem', textTransform: 'uppercase' }}>
+              <tr>
+                <th className="py-3 px-4">Entry ID</th>
+                <th className="py-3">Date</th>
+                <th className="py-3">Rent Type / Category</th>
+                <th className="py-3">Landlord / Vendor</th>
+                <th className="py-3">Description & Notes</th>
+                <th className="py-3 text-end">Amount</th>
+                <th className="py-3 text-center">Payment</th>
+                <th className="py-3 px-4 text-end">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {loading ? (
+                <tr>
+                  <td colSpan="8" className="text-center py-5 text-muted">
+                    <div className="spinner-border text-primary spinner-border-sm me-2" role="status" />
+                    <span>Loading rent history records...</span>
+                  </td>
+                </tr>
+              ) : rents.length === 0 ? (
+                <tr>
+                  <td colSpan="8" className="text-center py-5">
+                    <div className="text-muted mb-3">
+                      <i className="fa-solid fa-house-chimney-crack fs-1 opacity-50 mb-2"></i>
+                      <p className="mb-1 fw-semibold">No rent records found</p>
+                      <small>Try clearing your filters or click "Sync All 58 Entries" to import historical rent data.</small>
+                    </div>
+                    <button
+                      className="btn btn-sm btn-primary rounded-3"
+                      onClick={handleSyncAll}
+                      disabled={syncing}
+                    >
+                      <i className="fa-solid fa-arrows-rotate me-1"></i> Sync All 58 Entries
+                    </button>
+                  </td>
+                </tr>
+              ) : (
+                rents.map((rent) => (
+                  <tr key={rent._id || rent.id || rent.expense_id}>
+                    <td className="py-3 px-4">
+                      <span className="font-monospace small fw-bold text-primary">
+                        {rent.expense_id}
+                      </span>
+                    </td>
+                    <td className="py-3 text-nowrap">
+                      <div className="small fw-semibold">{rent.expense_date}</div>
+                    </td>
+                    <td className="py-3">
+                      <span className={`badge px-2 py-1 ${getRentTypeBadgeClass(rent)}`} style={{ fontSize: '0.72rem' }}>
+                        {rent.rent_type || 'Office Rent'}
+                      </span>
+                    </td>
+                    <td className="py-3">
+                      <div className="fw-semibold small" style={{ color: 'var(--text-main, #0f172a)' }}>{rent.person_name || rent.vendor || 'General'}</div>
+                    </td>
+                    <td className="py-3" style={{ maxWidth: '320px' }}>
+                      <div className="small text-truncate" title={rent.title}>
+                        {rent.title}
+                      </div>
+                      {rent.notes && (
+                        <div className="text-muted small text-truncate" style={{ fontSize: '0.74rem' }} title={rent.notes}>
+                          {rent.notes}
+                        </div>
+                      )}
+                    </td>
+                    <td className="py-3 text-end text-nowrap">
+                      <span className="fw-bold text-success fs-6">
+                        {formatINR(rent.amount)}
+                      </span>
+                    </td>
+                    <td className="py-3 text-center">
+                      <span className="badge bg-secondary-subtle text-secondary small px-2 py-1">
+                        {rent.payment_method || 'UPI'}
+                      </span>
+                    </td>
+                    <td className="py-3 px-4 text-end text-nowrap">
+                      <button
+                        className="btn btn-sm btn-outline-info rounded-circle me-1"
+                        style={{ width: '32px', height: '32px', padding: 0 }}
+                        onClick={() => { setEditingRent(rent); setIsModalOpen(true); }}
+                        title="Edit Rent Entry"
+                      >
+                        <i className="fa-solid fa-pen-to-square"></i>
+                      </button>
+                      <button
+                        className="btn btn-sm btn-outline-danger rounded-circle"
+                        style={{ width: '32px', height: '32px', padding: 0 }}
+                        onClick={() => handleDeleteRent(rent)}
+                        title="Delete Rent Entry"
+                      >
+                        <i className="fa-solid fa-trash-can"></i>
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Rent Entry Modal */}
+      <RentEntryModal
+        isOpen={isModalOpen}
+        onClose={() => setIsModalOpen(false)}
+        onSuccess={fetchRentHistory}
+        initialRent={editingRent}
+      />
+    </div>
+  );
+}
+

@@ -1,4 +1,5 @@
 const Expense = require('../models/Expense');
+const Fund = require('../models/Fund');
 const User = require('../models/User');
 const ActivityLog = require('../models/ActivityLog');
 const { syncExpenseStore, recordDeletedExpenseId } = require('../config/db');
@@ -121,17 +122,40 @@ const getExpenses = async (req, res) => {
 
     // Sorting & Pagination
     const order = sortOrder === 'asc' ? 1 : -1;
-    const sortObj = {};
-    sortObj[sortBy] = order;
-    if (sortBy !== 'created_at') sortObj.created_at = -1;
-
     const pageNum = Math.max(1, parseInt(page) || 1);
     const limitNum = Math.max(1, parseInt(limit) || 15);
+    const skipNum = (pageNum - 1) * limitNum;
 
-    const expenses = await Expense.find(filter)
-      .sort(sortObj)
-      .skip((pageNum - 1) * limitNum)
-      .limit(limitNum);
+    let expenses;
+    if (sortBy === 'expense_date') {
+      const undatedSentinel = order === -1 ? '0000-00-00' : '9999-99-99';
+      expenses = await Expense.aggregate([
+        { $match: filter },
+        {
+          $addFields: {
+            _sortDate: {
+              $cond: [
+                { $regexMatch: { input: { $ifNull: ['$expense_date', ''] }, regex: /^\d{4}-\d{2}-\d{2}$/ } },
+                '$expense_date',
+                undatedSentinel
+              ]
+            }
+          }
+        },
+        { $sort: { _sortDate: order, created_at: -1 } },
+        { $skip: skipNum },
+        { $limit: limitNum },
+        { $project: { _sortDate: 0 } }
+      ]);
+    } else {
+      const sortObj = {};
+      sortObj[sortBy] = order;
+      if (sortBy !== 'created_at') sortObj.created_at = -1;
+      expenses = await Expense.find(filter)
+        .sort(sortObj)
+        .skip(skipNum)
+        .limit(limitNum);
+    }
 
     const totalPages = Math.ceil(totalCount / limitNum) || 1;
 
@@ -238,6 +262,7 @@ const createExpense = async (req, res) => {
       location: (location || '').trim(),
       receipt: receiptPath,
       notes: (notes || '').trim(),
+      rent_type: (req.body.rent_type || (category.trim() === 'Rent' ? (title.trim()) : '')).trim(),
       expense_date: expense_date,
       expense_time: expense_time || new Date().toTimeString().slice(0, 5),
       created_at: new Date(),
@@ -316,6 +341,7 @@ const updateExpense = async (req, res) => {
     if (vendor !== undefined) expense.vendor = vendor.trim();
     if (location !== undefined) expense.location = location.trim();
     if (notes !== undefined) expense.notes = notes.trim();
+    if (req.body.rent_type !== undefined) expense.rent_type = req.body.rent_type.trim();
     if (expense_date) expense.expense_date = expense_date;
     if (expense_time) expense.expense_time = expense_time;
 
@@ -525,15 +551,15 @@ const autoMapCategory = (desc) => {
   if (d.includes('blinkit') || d.includes('fruit') || d.includes('ghee') || d.includes('grocery')) {
     return 'Grocery';
   }
-  if (d.includes('dhosa') || d.includes('zomato') || d.includes('food') || d.includes('sev usal') || 
-      d.includes('anjoy') || d.includes('dhaba') || d.includes('restaurant')) {
+  if (d.includes('dhosa') || d.includes('zomato') || d.includes('food') || d.includes('sev usal') ||
+    d.includes('anjoy') || d.includes('dhaba') || d.includes('restaurant')) {
     return 'Food';
   }
   if (d.includes('ugvcl') || d.includes('farm') || d.includes('electricity')) {
     return 'Electricity Bill';
   }
-  if (d.includes('shopping') || d.includes('cosmetic') || d.includes('amazon') || 
-      d.includes('nykaa') || d.includes('kroft') || d.includes('silvani')) {
+  if (d.includes('shopping') || d.includes('cosmetic') || d.includes('amazon') ||
+    d.includes('nykaa') || d.includes('kroft') || d.includes('silvani')) {
     return 'Shopping';
   }
   return 'Miscellaneous';
@@ -796,7 +822,7 @@ const importExpenses = async (req, res) => {
         details: `${targetUserName} imported ₹${rec.amount.toLocaleString('en-IN')} for ${rec.title} (Excel Entry ${rec.entryId})`,
         type: 'create',
         timestamp: new Date()
-      }).catch(() => {});
+      }).catch(() => { });
     }
 
     return res.status(200).json({
@@ -810,6 +836,209 @@ const importExpenses = async (req, res) => {
   }
 };
 
+const classifyRentStream = (f) => {
+  const combined = `${f.person_name || ''} ${f.notes || ''}`.toLowerCase();
+  if (combined.includes('sangram') || combined.includes('sabgram')) return 'Sangram Transport Rent';
+  if (combined.includes('aditya')) return 'Aditya Trans Solution Rent';
+  if (combined.includes('jignesh')) return 'Jigneshbhai Rent';
+  if (combined.includes('lakkad')) return 'Lakkad Siddhant Rent';
+  return 'Office Rent Reimbursement';
+};
+
+const getRentHistory = async (req, res) => {
+  try {
+    const { role, id: userId, username } = req.user;
+    const { rent_type, search, startDate, endDate, person } = req.query;
+
+    // Rent entries are incoming credits stored in the Fund collection (never duplicated in Expense)
+    const rentMatchRegex = 'rent|sangram|sabgram|aditya|jignesh|lakkad';
+    let filter = {
+      $and: [
+        {
+          $or: [
+            { person_name: { $regex: rentMatchRegex, $options: 'i' } },
+            { notes: { $regex: rentMatchRegex, $options: 'i' } }
+          ]
+        }
+      ]
+    };
+
+    // Role authorization: Non-admin users see ONLY their own records
+    if (role !== 'admin') {
+      filter.$and.push({
+        $or: [{ user_id: userId }, { user_id: username }]
+      });
+    } else if (person && person !== 'all') {
+      const foundUser = await User.findOne({
+        $or: [{ _id: person }, { id: person }, { username: person }]
+      });
+      const targetId = foundUser ? (foundUser._id || foundUser.id) : person;
+      filter.$and.push({
+        $or: [{ user_id: targetId }, { user_id: person }]
+      });
+    }
+
+    if (rent_type && rent_type !== 'all') {
+      const rtRegex = rent_type.toLowerCase() === 'sangram'
+        ? { $regex: 'sangram|sabgram', $options: 'i' }
+        : { $regex: rent_type, $options: 'i' };
+      filter.$and.push({
+        $or: [
+          { person_name: rtRegex },
+          { notes: rtRegex }
+        ]
+      });
+    }
+
+    if (startDate && endDate) {
+      filter.$and.push({ fund_date: { $gte: startDate, $lte: endDate } });
+    } else if (startDate) {
+      filter.$and.push({ fund_date: { $gte: startDate } });
+    } else if (endDate) {
+      filter.$and.push({ fund_date: { $lte: endDate } });
+    }
+
+    if (search && search.trim()) {
+      const q = search.trim();
+      const sRegex = { $regex: q, $options: 'i' };
+      filter.$and.push({
+        $or: [
+          { person_name: sRegex },
+          { notes: sRegex },
+          { fund_id: sRegex }
+        ]
+      });
+    }
+
+    const rawFunds = await Fund.find(filter).sort({ fund_date: -1, created_at: -1 });
+
+    const breakdown = {
+      sangram: { count: 0, total: 0 },
+      aditya: { count: 0, total: 0 },
+      office: { count: 0, total: 0 },
+      jignesh: { count: 0, total: 0 },
+      lakkad: { count: 0, total: 0 },
+      other: { count: 0, total: 0 }
+    };
+
+    let totalAmount = 0;
+    const rents = rawFunds.map(f => {
+      const amt = parseFloat(f.amount) || 0;
+      totalAmount += amt;
+      const rentType = classifyRentStream(f);
+      const combined = `${rentType} ${f.person_name || ''} ${f.notes || ''}`.toLowerCase();
+
+      if (combined.includes('sangram') || combined.includes('sabgram')) {
+        breakdown.sangram.count++;
+        breakdown.sangram.total += amt;
+      } else if (combined.includes('aditya')) {
+        breakdown.aditya.count++;
+        breakdown.aditya.total += amt;
+      } else if (combined.includes('jignesh')) {
+        breakdown.jignesh.count++;
+        breakdown.jignesh.total += amt;
+      } else if (combined.includes('lakkad')) {
+        breakdown.lakkad.count++;
+        breakdown.lakkad.total += amt;
+      } else if (combined.includes('office') || combined.includes('reimbursement')) {
+        breakdown.office.count++;
+        breakdown.office.total += amt;
+      } else {
+        breakdown.other.count++;
+        breakdown.other.total += amt;
+      }
+
+      return {
+        _id: f._id,
+        id: f.id || f._id,
+        fund_id: f.fund_id,
+        expense_id: f.fund_id,
+        fund_date: f.fund_date,
+        expense_date: f.fund_date,
+        person_name: f.person_name,
+        vendor: f.person_name,
+        title: f.person_name,
+        rent_type: rentType,
+        amount: amt,
+        payment_method: 'Credit / Fund',
+        notes: f.notes || '',
+        txn_type: 'Credit',
+        user_id: f.user_id,
+        user_name: f.user_name,
+        created_at: f.created_at
+      };
+    });
+
+    res.status(200).json({
+      success: true,
+      rents,
+      totalCount: rents.length,
+      totalAmount,
+      breakdown
+    });
+  } catch (error) {
+    console.error('getRentHistory error:', error);
+    res.status(500).json({ success: false, message: 'Server error retrieving rent history: ' + error.message });
+  }
+};
+
+const generateHarshRent = async (req, res) => {
+  try {
+    const { role, username } = req.user;
+    if (role !== 'admin' && username !== 'harsh') {
+      return res.status(403).json({ success: false, message: 'Unauthorized. Only Harsh or Admin can sync Harsh rent records.' });
+    }
+
+    // Ensure no accidental EXP-HARSH-RENT-* duplicates exist in Expense collection
+    await Expense.deleteMany({
+      $and: [
+        { $or: [{ user_id: 'usr_harsh_04' }, { user_id: 'harsh' }, { user_name: 'Harsh' }] },
+        { $or: [{ expense_id: { $regex: '^EXP-HARSH-RENT-' } }, { _id: { $regex: '^exp_harsh_rent_' } }] }
+      ]
+    });
+
+    const rentFunds = await Fund.find({
+      $and: [
+        { $or: [{ user_id: 'usr_harsh_04' }, { user_id: 'harsh' }, { user_name: 'Harsh' }] },
+        {
+          $or: [
+            { person_name: { $regex: 'rent|sangram|sabgram|aditya|jignesh|lakkad', $options: 'i' } },
+            { notes: { $regex: 'rent|sangram|sabgram|aditya|jignesh|lakkad', $options: 'i' } }
+          ]
+        }
+      ]
+    });
+
+    const totalSum = rentFunds.reduce((s, f) => s + (parseFloat(f.amount) || 0), 0);
+
+    return res.status(200).json({
+      success: true,
+      count: rentFunds.length,
+      totalAmount: totalSum,
+      message: `Verified ${rentFunds.length} Harsh rent credit entries (₹${totalSum.toLocaleString('en-IN')}) in Funds / Money In.`
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+const exportRentHistoryExcel = async (req, res) => {
+  try {
+    const { execSync } = require('child_process');
+    const genScript = path.join(__dirname, '../../scripts/generate_rent_excel.js');
+    execSync(`node "${genScript}"`);
+
+    const excelFilePath = path.join(__dirname, '../../Harsh_Rent_History_Complete.xlsx');
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', 'attachment; filename="Harsh_Rent_History_Complete.xlsx"');
+    const fileStream = fs.createReadStream(excelFilePath);
+    fileStream.pipe(res);
+  } catch (error) {
+    console.error('exportRentHistoryExcel error:', error);
+    res.status(500).json({ success: false, message: 'Failed to export rent Excel sheet: ' + error.message });
+  }
+};
+
 module.exports = {
   getExpenses,
   getExpenseById,
@@ -818,5 +1047,8 @@ module.exports = {
   deleteExpense,
   bulkDeleteExpenses,
   clearAllExpenses,
-  importExpenses
+  importExpenses,
+  getRentHistory,
+  generateHarshRent,
+  exportRentHistoryExcel
 };

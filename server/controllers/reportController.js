@@ -196,13 +196,31 @@ const getFilteredSettlements = async (req) => {
   return await Settlement.find(filter).sort({ settlement_date: -1, created_at: -1 }).exec();
 };
 
+const getDateSortTimestamp = (dateStr, timeStr, createdAt) => {
+  if (typeof dateStr === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    const safeTime = (typeof timeStr === 'string' && /^\d{2}:\d{2}$/.test(timeStr)) ? timeStr : '00:00';
+    const ts = Date.parse(`${dateStr}T${safeTime}:00Z`);
+    if (!isNaN(ts)) return ts;
+  }
+  return Number.NEGATIVE_INFINITY;
+};
+
+const compareDatedRecordsDesc = (aDate, aTime, aCreated, bDate, bTime, bCreated) => {
+  const tsA = getDateSortTimestamp(aDate, aTime, aCreated);
+  const tsB = getDateSortTimestamp(bDate, bTime, bCreated);
+  if (tsB !== tsA) return tsB - tsA;
+  const cA = aCreated ? new Date(aCreated).getTime() : 0;
+  const cB = bCreated ? new Date(bCreated).getTime() : 0;
+  return (isNaN(cB) ? 0 : cB) - (isNaN(cA) ? 0 : cA);
+};
+
 const getSummaryMetrics = async (req, res) => {
   try {
     const { role, id: userId, username } = req.user;
     const { person, month } = req.query;
 
     const todayStr = new Date().toISOString().slice(0, 10);
-    const currentMonthStr = month || todayStr.slice(0, 7);
+    const currentMonthStr = (month && /^\d{4}-\d{2}$/.test(month)) ? month : todayStr.slice(0, 7);
 
     // Build base filter for user scope
     let baseExpenseFilter = {};
@@ -246,31 +264,38 @@ const getSummaryMetrics = async (req, res) => {
       }
     }
 
-    // 1. Fetch Expenses
-    const allExpenses = await Expense.find(baseExpenseFilter).sort({ expense_date: -1, created_at: -1 });
-    const totalSpending = allExpenses.reduce((sum, e) => sum + (parseFloat(e.amount) || 0), 0);
+    // 1. Fetch Expenses (sort properly so 'Undated' never outranks dated entries)
+    const rawExpenses = await Expense.find(baseExpenseFilter);
+    const allExpenses = [...rawExpenses].sort((a, b) =>
+      compareDatedRecordsDesc(a.expense_date, a.expense_time, a.created_at, b.expense_date, b.expense_time, b.created_at)
+    );
+    const round2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
+    const totalSpending = round2(allExpenses.reduce((sum, e) => sum + (parseFloat(e.amount) || 0), 0));
     const totalTransactions = allExpenses.length;
 
     const monthlyExpenses = allExpenses.filter(e => e.expense_date && e.expense_date.startsWith(currentMonthStr));
-    const monthlySpending = monthlyExpenses.reduce((sum, e) => sum + (parseFloat(e.amount) || 0), 0);
+    const monthlySpending = round2(monthlyExpenses.reduce((sum, e) => sum + (parseFloat(e.amount) || 0), 0));
 
     const todayExpenses = allExpenses.filter(e => e.expense_date === todayStr);
-    const todaySpending = todayExpenses.reduce((sum, e) => sum + (parseFloat(e.amount) || 0), 0);
+    const todaySpending = round2(todayExpenses.reduce((sum, e) => sum + (parseFloat(e.amount) || 0), 0));
 
     // 2. Fetch Funds (MongoDB Atlas source of truth)
-    const allFunds = await Fund.find(baseFundFilter).sort({ fund_date: -1, created_at: -1 });
-    const totalFunds = allFunds.reduce((sum, f) => sum + (parseFloat(f.amount) || 0), 0);
+    const rawFunds = await Fund.find(baseFundFilter);
+    const allFunds = [...rawFunds].sort((a, b) =>
+      compareDatedRecordsDesc(a.fund_date, '10:00', a.created_at, b.fund_date, '10:00', b.created_at)
+    );
+    const totalFunds = round2(allFunds.reduce((sum, f) => sum + (parseFloat(f.amount) || 0), 0));
     const totalFundTransactions = allFunds.length;
 
     const monthlyFundsList = allFunds.filter(f => f.fund_date && f.fund_date.startsWith(currentMonthStr));
-    const monthlyFunds = monthlyFundsList.reduce((sum, f) => sum + (parseFloat(f.amount) || 0), 0);
+    const monthlyFunds = round2(monthlyFundsList.reduce((sum, f) => sum + (parseFloat(f.amount) || 0), 0));
 
     const todayFundsList = allFunds.filter(f => f.fund_date === todayStr);
-    const todayFunds = todayFundsList.reduce((sum, f) => sum + (parseFloat(f.amount) || 0), 0);
+    const todayFunds = round2(todayFundsList.reduce((sum, f) => sum + (parseFloat(f.amount) || 0), 0));
 
     // Core Formula: Available Balance = Total Funds - Total Expenses
-    const availableBalance = totalFunds - totalSpending;
-    const monthlyAvailableBalance = monthlyFunds - monthlySpending;
+    const availableBalance = round2(totalFunds - totalSpending);
+    const monthlyAvailableBalance = round2(monthlyFunds - monthlySpending);
 
     // 3. Fetch Settlements (Settle Up)
     const allSettlements = await Settlement.find(baseSettlementFilter).sort({ settlement_date: -1, created_at: -1 });
@@ -302,11 +327,17 @@ const getSummaryMetrics = async (req, res) => {
     const highestExpense = totalTransactions > 0 ? Math.max(...allExpenses.map(e => parseFloat(e.amount) || 0)) : 0;
     const lowestExpense = totalTransactions > 0 ? Math.min(...allExpenses.map(e => parseFloat(e.amount) || 0)) : 0;
 
-    // Category breakdown
+    // Category breakdown (All-time + Selected Month)
     const categoryBreakdown = {};
     allExpenses.forEach(e => {
       const cat = e.category || 'Miscellaneous';
       categoryBreakdown[cat] = (categoryBreakdown[cat] || 0) + (parseFloat(e.amount) || 0);
+    });
+
+    const monthlyCategoryBreakdown = {};
+    monthlyExpenses.forEach(e => {
+      const cat = e.category || 'Miscellaneous';
+      monthlyCategoryBreakdown[cat] = (monthlyCategoryBreakdown[cat] || 0) + (parseFloat(e.amount) || 0);
     });
 
     // Funds by Person breakdown
@@ -433,10 +464,11 @@ const getSummaryMetrics = async (req, res) => {
     }));
 
     const unifiedTransactions = [...normalizedExpenses, ...normalizedFunds]
-      .sort((a, b) => new Date(`${b.date}T${b.time || '00:00'}`) - new Date(`${a.date}T${a.time || '00:00'}`))
+      .sort((a, b) => compareDatedRecordsDesc(a.date, a.time, a.created_at, b.date, b.time, b.created_at))
       .slice(0, 15);
 
     const summaryData = {
+      selectedMonth: currentMonthStr,
       // Primary Funds & Balance
       totalFunds,
       totalFundTransactions,
@@ -486,6 +518,7 @@ const getSummaryMetrics = async (req, res) => {
       // Breakdowns & Trends
       categoryTotals: categoryBreakdown,
       categoryBreakdown,
+      monthlyCategoryBreakdown,
       monthlyTrend,
       paymentTotals: paymentMethodBreakdown,
       paymentMethodBreakdown,

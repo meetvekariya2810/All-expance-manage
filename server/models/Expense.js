@@ -25,6 +25,7 @@ const expenseSchema = new mongoose.Schema({
   location: { type: String, default: '', trim: true },
   receipt: { type: String, default: '' },
   notes: { type: String, default: '', trim: true },
+  rent_type: { type: String, default: '', trim: true },
   expense_date: { type: String, default: 'Undated', index: true }, // Format: YYYY-MM-DD or 'Undated'
   expense_time: { type: String, default: '12:00' },             // Format: HH:mm
   created_at: { type: Date, default: Date.now, index: true },

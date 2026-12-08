@@ -117,6 +117,28 @@ export default function Sidebar({ isMobileOpen, closeMobileMenu }) {
           </NavLink>
 
           <NavLink
+            to="/rent-history"
+            className={({ isActive }) => `fintech-nav-item ${isActive ? 'active' : ''}`}
+            onClick={closeMobileMenu}
+          >
+            <i className="fa-solid fa-house-chimney-user text-warning"></i>
+            <span>Rent History & Ledger</span>
+            <span
+              className="badge ms-auto"
+              style={{
+                fontSize: '0.62rem',
+                padding: '2px 6px',
+                background: 'rgba(245, 158, 11, 0.2)',
+                color: '#f59e0b',
+                borderRadius: '6px',
+                fontWeight: 700
+              }}
+            >
+              58
+            </span>
+          </NavLink>
+
+          <NavLink
             to="/bulk-import-export"
             className={({ isActive }) => `fintech-nav-item ${isActive ? 'active' : ''}`}
             onClick={closeMobileMenu}

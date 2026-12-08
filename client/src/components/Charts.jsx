@@ -156,11 +156,11 @@ export function CategoryDoughnutChart({ data = {}, total = null }) {
   );
 }
 
-export function MonthlyTrendLineChart({ data = {} }) {
+export function MonthlyTrendLineChart({ data = {}, year = new Date().getFullYear() }) {
   const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   
-  // Map monthly data to 12 months array
-  const currentYear = new Date().getFullYear();
+  // Map monthly data to 12 months array for the selected year
+  const currentYear = year || new Date().getFullYear();
   const values = months.map((m, idx) => {
     const monthKey = `${currentYear}-${String(idx + 1).padStart(2, '0')}`;
     return data[monthKey] || (data[m] || 0);

@@ -258,6 +258,7 @@ const App = {
     if (viewId === 'bulk-import-export') this.initBulkImportExport();
     if (viewId === 'funds') this.loadFunds();
     if (viewId === 'settlements') this.loadSettlements();
+    if (viewId === 'rent-history') this.loadRentHistory();
     if (viewId === 'reports') this.loadReportsData();
     if (viewId === 'budget') this.loadBudgetData();
     if (viewId === 'categories' && Auth.isAdmin()) this.loadCategoriesManager();

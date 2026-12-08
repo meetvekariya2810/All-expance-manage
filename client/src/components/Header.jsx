@@ -4,12 +4,37 @@ import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import GlobalSearch from './GlobalSearch';
 
+const REPORTING_MONTHS = [
+  { value: '2026-12', label: 'Dec 2026' },
+  { value: '2026-11', label: 'Nov 2026' },
+  { value: '2026-10', label: 'Oct 2026' },
+  { value: '2026-09', label: 'Sep 2026' },
+  { value: '2026-08', label: 'Aug 2026' },
+  { value: '2026-07', label: 'Jul 2026' },
+  { value: '2026-06', label: 'Jun 2026' },
+  { value: '2026-05', label: 'May 2026' },
+  { value: '2026-04', label: 'Apr 2026' },
+  { value: '2026-03', label: 'Mar 2026' },
+  { value: '2026-02', label: 'Feb 2026' },
+  { value: '2026-01', label: 'Jan 2026' },
+  { value: '2025-12', label: 'Dec 2025' },
+  { value: '2025-11', label: 'Nov 2025' },
+  { value: '2025-10', label: 'Oct 2025' }
+];
+
 export default function Header({ toggleMobileMenu }) {
   const { user, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const [dropdownOpen, setDropdownOpen] = useState(false);
-  const [selectedMonth, setSelectedMonth] = useState('Oct 2026');
+  const [selectedMonth, setSelectedMonth] = useState(() => localStorage.getItem('dashboard_report_month') || '2026-10');
   const navigate = useNavigate();
+
+  const handleMonthChange = (e) => {
+    const val = e.target.value;
+    setSelectedMonth(val);
+    localStorage.setItem('dashboard_report_month', val);
+    window.dispatchEvent(new CustomEvent('app:month-change', { detail: val }));
+  };
 
   const handleRefresh = () => {
     window.dispatchEvent(new Event('app:refresh'));
@@ -43,14 +68,31 @@ export default function Header({ toggleMobileMenu }) {
             border: '1px solid var(--border-color, #e2e8f0)',
             fontSize: '0.84rem',
             fontWeight: 500,
-            color: 'var(--text-main, #0f172a)',
-            cursor: 'pointer'
+            color: 'var(--text-main, #0f172a)'
           }}
           title="Reporting Period"
         >
           <i className="fa-regular fa-calendar text-muted"></i>
-          <span>{selectedMonth}</span>
-          <i className="fa-solid fa-chevron-down text-muted" style={{ fontSize: '0.65rem' }}></i>
+          <select
+            aria-label="Reporting Month"
+            value={selectedMonth}
+            onChange={handleMonthChange}
+            style={{
+              border: 'none',
+              background: 'transparent',
+              color: 'var(--text-main, #0f172a)',
+              fontSize: '0.84rem',
+              fontWeight: 500,
+              outline: 'none',
+              cursor: 'pointer'
+            }}
+          >
+            {REPORTING_MONTHS.map((m) => (
+              <option key={m.value} value={m.value} style={{ background: 'var(--card-bg, #ffffff)', color: 'var(--text-main, #0f172a)' }}>
+                {m.label}
+              </option>
+            ))}
+          </select>
         </div>
 
         {/* Refresh Button */}

@@ -21,6 +21,24 @@ export const expenseService = {
     return res.data;
   },
 
+  async getRentHistory(params = {}) {
+    const res = await api.get('/expenses/rent-history', { params });
+    return res.data;
+  },
+
+  async exportRentExcel() {
+    const res = await api.get('/expenses/rent-history/excel', {
+      responseType: 'blob'
+    });
+    triggerBlobDownload(new Blob([res.data]), 'Harsh_Rent_History_Complete.xlsx');
+    return true;
+  },
+
+  async generateHarshRent() {
+    const res = await api.post('/expenses/generate-harsh-rent');
+    return res.data;
+  },
+
   async getExpenseById(id) {
     const res = await api.get(`/expenses/${id}`);
     return res.data;
