@@ -84,8 +84,10 @@ export default function UserModal({
               )}
 
               <div className="mb-3">
-                <label className="form-label fw-semibold">Full Name *</label>
+                <label htmlFor="userModalFullName" className="form-label fw-semibold">Full Name *</label>
                 <input
+                  id="userModalFullName"
+                  name="name"
                   type="text"
                   className="form-control"
                   placeholder="e.g. Harsh Patel"
@@ -97,8 +99,10 @@ export default function UserModal({
 
               {!user && (
                 <div className="mb-3">
-                  <label className="form-label fw-semibold">Username *</label>
+                  <label htmlFor="userModalUsername" className="form-label fw-semibold">Username *</label>
                   <input
+                    id="userModalUsername"
+                    name="username"
                     type="text"
                     className="form-control"
                     placeholder="e.g. harsh"
@@ -110,8 +114,10 @@ export default function UserModal({
               )}
 
               <div className="mb-3">
-                <label className="form-label fw-semibold">Email Address *</label>
+                <label htmlFor="userModalEmail" className="form-label fw-semibold">Email Address *</label>
                 <input
+                  id="userModalEmail"
+                  name="email"
                   type="email"
                   className="form-control"
                   placeholder="e.g. harsh@expense.com"
@@ -122,8 +128,10 @@ export default function UserModal({
               </div>
 
               <div className="mb-3">
-                <label className="form-label fw-semibold">Mobile Number</label>
+                <label htmlFor="userModalMobile" className="form-label fw-semibold">Mobile Number</label>
                 <input
+                  id="userModalMobile"
+                  name="mobile"
                   type="tel"
                   className="form-control"
                   placeholder="e.g. +91 9876543210"
@@ -134,9 +142,12 @@ export default function UserModal({
 
               {!user && (
                 <div className="mb-3">
-                  <label className="form-label fw-semibold">Initial Password *</label>
+                  <label htmlFor="userModalPassword" className="form-label fw-semibold">Initial Password *</label>
                   <input
+                    id="userModalPassword"
+                    name="password"
                     type="password"
+                    autoComplete="new-password"
                     className="form-control"
                     placeholder="Minimum 4 characters"
                     value={password}
@@ -148,8 +159,10 @@ export default function UserModal({
               )}
 
               <div className="mb-3">
-                <label className="form-label fw-semibold">User Role</label>
+                <label htmlFor="userModalRole" className="form-label fw-semibold">User Role</label>
                 <select
+                  id="userModalRole"
+                  name="role"
                   className="form-select"
                   value={role}
                   onChange={(e) => setRole(e.target.value)}

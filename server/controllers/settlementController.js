@@ -1,6 +1,7 @@
 const Settlement = require('../models/Settlement');
 const User = require('../models/User');
 const ActivityLog = require('../models/ActivityLog');
+const { mergeSearchConditions, buildMemberOwnershipFilter } = require('../utils/filterHelpers');
 
 // Generate unique human-readable settlement ID
 const generateSettlementId = async () => {
@@ -37,21 +38,8 @@ const getSettlements = async (req, res) => {
     if (role !== 'admin') {
       filter.$or = [{ user_id: userId }, { user_id: username }];
     } else if (person && person !== 'all') {
-      const targetUser = await User.findOne({
-        $or: [{ _id: person }, { id: person }, { username: person }]
-      });
-      if (targetUser) {
-        filter.$or = [
-          { user_id: targetUser._id },
-          { user_id: targetUser.username },
-          { person_name: { $regex: targetUser.name, $options: 'i' } }
-        ];
-      } else {
-        filter.$or = [
-          { user_id: person },
-          { person_name: { $regex: person, $options: 'i' } }
-        ];
-      }
+      const resolved = await buildMemberOwnershipFilter(User, person);
+      filter = { ...filter, ...resolved.filter };
     }
 
     // 2. Filters
@@ -78,16 +66,7 @@ const getSettlements = async (req, res) => {
         { created_by: searchRegex }
       ];
 
-      if (filter.$or) {
-        filter = {
-          $and: [
-            { $or: filter.$or },
-            { $or: searchConditions }
-          ]
-        };
-      } else {
-        filter.$or = searchConditions;
-      }
+      filter = mergeSearchConditions(filter, searchConditions);
     }
 
     // Query all matching settlements

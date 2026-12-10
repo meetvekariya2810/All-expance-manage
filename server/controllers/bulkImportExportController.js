@@ -5,6 +5,7 @@ const Category = require('../models/Category');
 const ImportBatch = require('../models/ImportBatch');
 const ActivityLog = require('../models/ActivityLog');
 const { getMongoStatus, memoryStore, saveLocalStore, syncExpenseStore } = require('../config/db');
+const { mergeSearchConditions } = require('../utils/filterHelpers');
 const ExcelJS = require('exceljs');
 
 const {
@@ -22,7 +23,7 @@ const {
 const importSessions = new Map();
 
 // Periodically clean up expired sessions (every 10 minutes)
-setInterval(() => {
+const cleanupTimer = setInterval(() => {
   const now = Date.now();
   for (const [token, session] of importSessions.entries()) {
     if (session.expiresAt && session.expiresAt < now) {
@@ -30,6 +31,7 @@ setInterval(() => {
     }
   }
 }, 10 * 60 * 1000);
+if (typeof cleanupTimer.unref === 'function') cleanupTimer.unref();
 
 // Helper to generate unique batch ID
 const generateBatchId = () => {
@@ -585,24 +587,22 @@ const getFilteredExpensesForExport = async (req) => {
   }
 
   if (getMongoStatus()) {
-    let query = Expense.find(filter);
     if (search && search.trim()) {
       const q = search.trim();
-      const searchRegex = { $regex: q, $options: 'i' };
-      query = query.find({
-        $or: [
-          { title: searchRegex },
-          { description: searchRegex },
-          { vendor: searchRegex },
-          { location: searchRegex },
-          { expense_id: searchRegex },
-          { category: searchRegex },
-          { notes: searchRegex },
-          { user_name: searchRegex }
-        ]
-      });
+      const searchRegex = { $regex: q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' };
+      const searchConditions = [
+        { title: searchRegex },
+        { description: searchRegex },
+        { vendor: searchRegex },
+        { location: searchRegex },
+        { expense_id: searchRegex },
+        { category: searchRegex },
+        { notes: searchRegex },
+        { user_name: searchRegex }
+      ];
+      filter = mergeSearchConditions(filter, searchConditions);
     }
-    return await query.sort({ expense_date: -1, created_at: -1 }).lean();
+    return await Expense.find(filter).sort({ expense_date: -1, created_at: -1 }).lean();
   } else {
     let list = [...(memoryStore.expenses || [])];
     if (role !== 'admin') {

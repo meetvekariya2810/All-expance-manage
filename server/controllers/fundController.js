@@ -1,6 +1,7 @@
 const Fund = require('../models/Fund');
 const User = require('../models/User');
 const ActivityLog = require('../models/ActivityLog');
+const { mergeSearchConditions, buildMemberOwnershipFilter } = require('../utils/filterHelpers');
 
 // Generate unique human-readable fund ID
 const generateFundId = async () => {
@@ -40,21 +41,8 @@ const getFunds = async (req, res) => {
     if (role !== 'admin') {
       filter.$or = [{ user_id: userId }, { user_id: username }];
     } else if (person && person !== 'all') {
-      const targetUser = await User.findOne({
-        $or: [{ _id: person }, { id: person }, { username: person }]
-      });
-      if (targetUser) {
-        filter.$or = [
-          { user_id: targetUser._id },
-          { user_id: targetUser.username },
-          { person_name: { $regex: targetUser.name, $options: 'i' } }
-        ];
-      } else {
-        filter.$or = [
-          { user_id: person },
-          { person_name: { $regex: person, $options: 'i' } }
-        ];
-      }
+      const resolved = await buildMemberOwnershipFilter(User, person);
+      filter = { ...filter, ...resolved.filter };
     }
 
     // 2. Date Filtering
@@ -91,22 +79,16 @@ const getFunds = async (req, res) => {
         { created_by: searchRegex }
       ];
 
-      if (filter.$or) {
-        filter = {
-          $and: [
-            { $or: filter.$or },
-            { $or: searchConditions }
-          ]
-        };
-      } else {
-        filter.$or = searchConditions;
-      }
+      filter = mergeSearchConditions(filter, searchConditions);
     }
 
-    // Total Count & Sum of Funds matching query
+    // Total Count & Sum of Funds matching query (using MongoDB aggregation)
     const totalCount = await Fund.countDocuments(filter);
-    const allMatching = await Fund.find(filter).select('amount');
-    const totalAmount = allMatching.reduce((acc, curr) => acc + (parseFloat(curr.amount) || 0), 0);
+    const sumAgg = await Fund.aggregate([
+      { $match: filter },
+      { $group: { _id: null, totalAmount: { $sum: '$amount' } } }
+    ]);
+    const totalAmount = sumAgg.length > 0 ? (parseFloat(sumAgg[0].totalAmount) || 0) : 0;
 
     // Pagination
     const pageNum = Math.max(1, parseInt(page, 10) || 1);

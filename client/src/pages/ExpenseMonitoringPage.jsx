@@ -32,14 +32,25 @@ export default function ExpenseMonitoringPage() {
   const [receiptUrl, setReceiptUrl] = useState(null);
 
   const searchTimerRef = useRef(null);
+  const abortRef = useRef(null);
 
   useEffect(() => {
-    categoryService.getCategories().then(res => {
-      if (res.success) setCategories(res.categories || []);
-    });
-  }, []);
+    categoryService
+      .getCategories()
+      .then((res) => {
+        if (res.success) setCategories(res.categories || []);
+      })
+      .catch((err) => {
+        console.error('Error loading categories for monitoring:', err);
+        showToast('Failed to load category filter options.', 'error');
+      });
+  }, [showToast]);
 
   const fetchMonitoringData = useCallback(async () => {
+    if (abortRef.current) abortRef.current.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     setLoading(true);
     try {
       const params = {
@@ -55,7 +66,8 @@ export default function ExpenseMonitoringPage() {
       if (endDate) params.endDate = endDate;
       if (search.trim()) params.search = search.trim();
 
-      const data = await expenseService.getExpenses(params);
+      const data = await expenseService.getExpenses(params, { signal: controller.signal });
+      if (controller.signal.aborted) return;
       if (data.success) {
         setExpenses(data.expenses || []);
         setTotalExpenses(data.total || 0);
@@ -63,9 +75,14 @@ export default function ExpenseMonitoringPage() {
         setTotalSum(data.sum || 0);
       }
     } catch (err) {
+      if (err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED' || controller.signal.aborted) {
+        return;
+      }
       showToast('Error loading monitoring data: ' + (err.response?.data?.message || err.message), 'error');
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) {
+        setLoading(false);
+      }
     }
   }, [selectedUser, category, startDate, endDate, search, page, showToast]);
 
@@ -73,7 +90,11 @@ export default function ExpenseMonitoringPage() {
     fetchMonitoringData();
     const handleRefresh = () => fetchMonitoringData();
     window.addEventListener('app:refresh', handleRefresh);
-    return () => window.removeEventListener('app:refresh', handleRefresh);
+    return () => {
+      if (abortRef.current) abortRef.current.abort();
+      if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+      window.removeEventListener('app:refresh', handleRefresh);
+    };
   }, [fetchMonitoringData]);
 
   const handleSearchChange = (val) => {
@@ -129,8 +150,10 @@ export default function ExpenseMonitoringPage() {
         <div className="row g-2 align-items-center">
           {/* User Filter */}
           <div className="col-12 col-md-3">
-            <label className="form-label small fw-bold text-muted mb-1">Filter User / Creator:</label>
+            <label htmlFor="monUserFilter" className="form-label small fw-bold text-muted mb-1">Filter User / Creator:</label>
             <select
+              id="monUserFilter"
+              name="selectedUser"
               className="form-select"
               value={selectedUser}
               onChange={(e) => { setSelectedUser(e.target.value); setPage(1); }}
@@ -144,12 +167,14 @@ export default function ExpenseMonitoringPage() {
 
           {/* Search */}
           <div className="col-12 col-md-3">
-            <label className="form-label small fw-bold text-muted mb-1">Search Keyword:</label>
+            <label htmlFor="monSearchInput" className="form-label small fw-bold text-muted mb-1">Search Keyword:</label>
             <div className="input-group">
               <span className="input-group-text bg-transparent border-end-0">
                 <i className="fa-solid fa-magnifying-glass text-muted"></i>
               </span>
               <input
+                id="monSearchInput"
+                name="monitoringSearch"
                 type="text"
                 className="form-control border-start-0 ps-0"
                 placeholder="Search ID, title, vendor, user..."
@@ -161,8 +186,10 @@ export default function ExpenseMonitoringPage() {
 
           {/* Category Filter */}
           <div className="col-6 col-md-2">
-            <label className="form-label small fw-bold text-muted mb-1">Category:</label>
+            <label htmlFor="monCategoryFilter" className="form-label small fw-bold text-muted mb-1">Category:</label>
             <select
+              id="monCategoryFilter"
+              name="monitoringCategory"
               className="form-select"
               value={category}
               onChange={(e) => { setCategory(e.target.value); setPage(1); }}
@@ -178,8 +205,10 @@ export default function ExpenseMonitoringPage() {
 
           {/* Date From */}
           <div className="col-6 col-md-2">
-            <label className="form-label small fw-bold text-muted mb-1">From Date:</label>
+            <label htmlFor="monStartDate" className="form-label small fw-bold text-muted mb-1">From Date:</label>
             <input
+              id="monStartDate"
+              name="monitoringStartDate"
               type="date"
               className="form-control"
               value={startDate}
@@ -189,8 +218,10 @@ export default function ExpenseMonitoringPage() {
 
           {/* Date To */}
           <div className="col-6 col-md-2">
-            <label className="form-label small fw-bold text-muted mb-1">To Date:</label>
+            <label htmlFor="monEndDate" className="form-label small fw-bold text-muted mb-1">To Date:</label>
             <input
+              id="monEndDate"
+              name="monitoringEndDate"
               type="date"
               className="form-control"
               value={endDate}

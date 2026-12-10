@@ -28,7 +28,11 @@ export const SORT_OPTIONS = [
 
 export const formatINR = (num) => {
   const val = parseFloat(num) || 0;
-  return '₹' + val.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const absFormatted = Math.abs(val).toLocaleString('en-IN', {
+    minimumFractionDigits: 2,
+    maximumFractionFractionDigits: 2
+  });
+  return (val < 0 ? '-₹' : '₹') + absFormatted;
 };
 
 export const formatDate = (dateStr) => {
@@ -40,4 +44,31 @@ export const formatDate = (dateStr) => {
   } catch (e) {
     return dateStr;
   }
+};
+
+export const getDefaultReportMonth = () => {
+  try {
+    const saved = localStorage.getItem('dashboard_report_month');
+    if (saved && /^\d{4}-\d{2}$/.test(saved)) return saved;
+  } catch (e) {}
+  return new Date().toISOString().slice(0, 7);
+};
+
+export const escapeCsvField = (val) => {
+  const str = String(val ?? '');
+  return `"${str.replace(/"/g, '""')}"`;
+};
+
+export const extractApiErrorMessage = async (err, fallback = 'Request failed.') => {
+  const raw = err?.response?.data;
+  if (raw instanceof Blob) {
+    try {
+      const text = await raw.text();
+      const parsed = JSON.parse(text);
+      if (parsed?.message) return parsed.message;
+    } catch (e) {
+      // Ignore non-JSON blob error body
+    }
+  }
+  return raw?.message || err?.message || fallback;
 };

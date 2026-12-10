@@ -1,5 +1,6 @@
 const Category = require('../models/Category');
 const { getMongoStatus, memoryStore, saveLocalStore } = require('../config/db');
+const { validateCategoryName } = require('../utils/filterHelpers');
 
 const defaultCategories = [
   { category_name: 'Food', icon: 'fa-utensils', is_default: true, status: 'active' },
@@ -61,14 +62,16 @@ const getCategories = async (req, res) => {
 const createCategory = async (req, res) => {
   try {
     const { category_name, icon } = req.body;
-    if (!category_name || !category_name.trim()) {
-      return res.status(400).json({ success: false, message: 'Category name is required.' });
+    const validation = validateCategoryName(category_name);
+    if (!validation.valid) {
+      return res.status(400).json({ success: false, message: validation.message });
     }
 
-    const trimmed = category_name.trim();
+    const trimmed = validation.value;
+    const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
     if (getMongoStatus()) {
-      const existing = await Category.findOne({ category_name: { $regex: `^${trimmed}$`, $options: 'i' } });
+      const existing = await Category.findOne({ category_name: { $regex: `^${escaped}$`, $options: 'i' } });
       if (existing) {
         return res.status(400).json({ success: false, message: 'Category already exists.' });
       }
@@ -120,10 +123,15 @@ const updateCategory = async (req, res) => {
         return res.status(404).json({ success: false, message: 'Category not found.' });
       }
 
-      if (category_name) {
-        const trimmed = category_name.trim();
+      if (category_name !== undefined) {
+        const validation = validateCategoryName(category_name);
+        if (!validation.valid) {
+          return res.status(400).json({ success: false, message: validation.message });
+        }
+        const trimmed = validation.value;
+        const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         const duplicate = await Category.findOne({
-          category_name: { $regex: `^${trimmed}$`, $options: 'i' },
+          category_name: { $regex: `^${escaped}$`, $options: 'i' },
           _id: { $ne: category._id }
         });
         if (duplicate) {
@@ -143,8 +151,12 @@ const updateCategory = async (req, res) => {
         return res.status(404).json({ success: false, message: 'Category not found.' });
       }
 
-      if (category_name) {
-        const trimmed = category_name.trim();
+      if (category_name !== undefined) {
+        const validation = validateCategoryName(category_name);
+        if (!validation.valid) {
+          return res.status(400).json({ success: false, message: validation.message });
+        }
+        const trimmed = validation.value;
         const duplicate = memoryStore.categories.find(
           c => c.category_name && c.category_name.toLowerCase() === trimmed.toLowerCase() && (c._id || c.id) !== id
         );

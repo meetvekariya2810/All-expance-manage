@@ -2,7 +2,7 @@ const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
 
-const isServerless = !!(process.env.VERCEL || process.env.NOW_BUILDER || process.env.AWS_LAMBDA_FUNCTION_NAME);
+const isServerless = !!(process.env.VERCEL || process.env.NOW_BUILDER || process.env.AWS_LAMBDA_FUNCTION_NAME) && process.env.FORCE_DISK_UPLOADS !== 'true';
 
 // File validation filter
 const fileFilter = (req, file, cb) => {
@@ -21,7 +21,8 @@ if (isServerless) {
   storage = multer.memoryStorage();
 } else {
   // Local development disk storage
-  const uploadDir = path.join(__dirname, '../uploads/receipts');
+  const baseUploadDir = process.env.UPLOAD_DIR || path.join(__dirname, '../uploads');
+  const uploadDir = path.join(baseUploadDir, 'receipts');
   try {
     if (!fs.existsSync(uploadDir)) {
       fs.mkdirSync(uploadDir, { recursive: true });

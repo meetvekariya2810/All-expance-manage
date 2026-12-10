@@ -3,9 +3,26 @@ const Fund = require('../models/Fund');
 const User = require('../models/User');
 const ActivityLog = require('../models/ActivityLog');
 const { syncExpenseStore, recordDeletedExpenseId } = require('../config/db');
+const { mergeSearchConditions } = require('../utils/filterHelpers');
 const fs = require('fs');
 const path = require('path');
 const ExcelJS = require('exceljs');
+
+const resolveReceiptStorageValue = (file) => {
+  if (!file) return '';
+  if (file.filename) {
+    return `/uploads/receipts/${file.filename}`;
+  }
+  if (file.buffer) {
+    if (file.buffer.length > 4 * 1024 * 1024) {
+      const err = new Error('Receipt size in serverless mode must not exceed 4MB.');
+      err.status = 400;
+      throw err;
+    }
+    return `data:${file.mimetype};base64,${file.buffer.toString('base64')}`;
+  }
+  return '';
+};
 
 // Helper to generate unique human-readable expense ID
 const generateExpenseId = async () => {
@@ -240,7 +257,7 @@ const createExpense = async (req, res) => {
 
     let receiptPath = '';
     if (req.file) {
-      receiptPath = `/uploads/receipts/${req.file.filename}`;
+      receiptPath = resolveReceiptStorageValue(req.file);
     }
 
     const expenseIdStr = await generateExpenseId();
@@ -346,7 +363,7 @@ const updateExpense = async (req, res) => {
     if (expense_time) expense.expense_time = expense_time;
 
     if (req.file) {
-      expense.receipt = `/uploads/receipts/${req.file.filename}`;
+      expense.receipt = resolveReceiptStorageValue(req.file);
     }
 
     expense.updated_at = new Date();
@@ -397,7 +414,9 @@ const deleteExpense = async (req, res) => {
 
     // Attempt to remove attached receipt file if it exists locally
     if (expense.receipt && expense.receipt.startsWith('/uploads/')) {
-      const localFilePath = path.join(__dirname, '..', expense.receipt);
+      const baseUploadDir = process.env.UPLOAD_DIR || path.join(__dirname, '../uploads');
+      const relativeUploadPath = expense.receipt.replace(/^\/uploads\/?/, '');
+      const localFilePath = path.join(baseUploadDir, relativeUploadPath);
       if (fs.existsSync(localFilePath)) {
         try { fs.unlinkSync(localFilePath); } catch (e) { /* ignore */ }
       }
@@ -845,72 +864,76 @@ const classifyRentStream = (f) => {
   return 'Office Rent Reimbursement';
 };
 
+const buildRentFilter = async (req) => {
+  const { role, id: userId, username } = req.user;
+  const { rent_type, search, startDate, endDate, person } = req.query;
+
+  const rentMatchRegex = 'rent|sangram|sabgram|aditya|jignesh|lakkad';
+  let filter = {
+    $and: [
+      {
+        $or: [
+          { person_name: { $regex: rentMatchRegex, $options: 'i' } },
+          { notes: { $regex: rentMatchRegex, $options: 'i' } }
+        ]
+      }
+    ]
+  };
+
+  if (role !== 'admin') {
+    filter.$and.push({
+      $or: [{ user_id: userId }, { user_id: username }]
+    });
+  } else if (person && person !== 'all') {
+    const foundUser = await User.findOne({
+      $or: [{ _id: person }, { id: person }, { username: person }]
+    });
+    const targetId = foundUser ? (foundUser._id || foundUser.id) : person;
+    filter.$and.push({
+      $or: [{ user_id: targetId }, { user_id: person }]
+    });
+  }
+
+  if (rent_type && rent_type !== 'all') {
+    const rtRegex = rent_type.toLowerCase() === 'sangram'
+      ? { $regex: 'sangram|sabgram', $options: 'i' }
+      : { $regex: rent_type, $options: 'i' };
+    filter.$and.push({
+      $or: [
+        { person_name: rtRegex },
+        { notes: rtRegex }
+      ]
+    });
+  }
+
+  if (startDate && endDate) {
+    filter.$and.push({ fund_date: { $gte: startDate, $lte: endDate } });
+  } else if (startDate) {
+    filter.$and.push({ fund_date: { $gte: startDate } });
+  } else if (endDate) {
+    filter.$and.push({ fund_date: { $lte: endDate } });
+  }
+
+  if (search && search.trim()) {
+    const q = search.trim();
+    const sRegex = { $regex: q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' };
+    filter.$and.push({
+      $or: [
+        { person_name: sRegex },
+        { notes: sRegex },
+        { fund_id: sRegex }
+      ]
+    });
+  }
+
+  return filter;
+};
+
 const getRentHistory = async (req, res) => {
   try {
-    const { role, id: userId, username } = req.user;
-    const { rent_type, search, startDate, endDate, person } = req.query;
+    const filter = await buildRentFilter(req);
 
-    // Rent entries are incoming credits stored in the Fund collection (never duplicated in Expense)
-    const rentMatchRegex = 'rent|sangram|sabgram|aditya|jignesh|lakkad';
-    let filter = {
-      $and: [
-        {
-          $or: [
-            { person_name: { $regex: rentMatchRegex, $options: 'i' } },
-            { notes: { $regex: rentMatchRegex, $options: 'i' } }
-          ]
-        }
-      ]
-    };
-
-    // Role authorization: Non-admin users see ONLY their own records
-    if (role !== 'admin') {
-      filter.$and.push({
-        $or: [{ user_id: userId }, { user_id: username }]
-      });
-    } else if (person && person !== 'all') {
-      const foundUser = await User.findOne({
-        $or: [{ _id: person }, { id: person }, { username: person }]
-      });
-      const targetId = foundUser ? (foundUser._id || foundUser.id) : person;
-      filter.$and.push({
-        $or: [{ user_id: targetId }, { user_id: person }]
-      });
-    }
-
-    if (rent_type && rent_type !== 'all') {
-      const rtRegex = rent_type.toLowerCase() === 'sangram'
-        ? { $regex: 'sangram|sabgram', $options: 'i' }
-        : { $regex: rent_type, $options: 'i' };
-      filter.$and.push({
-        $or: [
-          { person_name: rtRegex },
-          { notes: rtRegex }
-        ]
-      });
-    }
-
-    if (startDate && endDate) {
-      filter.$and.push({ fund_date: { $gte: startDate, $lte: endDate } });
-    } else if (startDate) {
-      filter.$and.push({ fund_date: { $gte: startDate } });
-    } else if (endDate) {
-      filter.$and.push({ fund_date: { $lte: endDate } });
-    }
-
-    if (search && search.trim()) {
-      const q = search.trim();
-      const sRegex = { $regex: q, $options: 'i' };
-      filter.$and.push({
-        $or: [
-          { person_name: sRegex },
-          { notes: sRegex },
-          { fund_id: sRegex }
-        ]
-      });
-    }
-
-    const rawFunds = await Fund.find(filter).sort({ fund_date: -1, created_at: -1 });
+    const rawFunds = await Fund.find(filter).sort({ fund_date: -1, created_at: -1 }).lean();
 
     const breakdown = {
       sangram: { count: 0, total: 0 },
@@ -1024,15 +1047,78 @@ const generateHarshRent = async (req, res) => {
 
 const exportRentHistoryExcel = async (req, res) => {
   try {
-    const { execSync } = require('child_process');
-    const genScript = path.join(__dirname, '../../scripts/generate_rent_excel.js');
-    execSync(`node "${genScript}"`);
+    const filter = await buildRentFilter(req);
+    const rentEntries = await Fund.find(filter).sort({ fund_date: 1, created_at: 1 }).lean();
 
-    const excelFilePath = path.join(__dirname, '../../Harsh_Rent_History_Complete.xlsx');
+    const wb = new ExcelJS.Workbook();
+    wb.creator = 'Smart Personal Expense Management System';
+    wb.created = new Date();
+
+    const headerFont = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
+    const navyFill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E40AF' } };
+
+    // Sheet 1: Summary
+    const summarySheet = wb.addWorksheet('Rent Summary & Analytics');
+    summarySheet.columns = [{ width: 32 }, { width: 22 }, { width: 28 }];
+    const summaryHeader = summarySheet.addRow(['Rent Stream / Metric', 'Total (INR)', 'Entries']);
+    summaryHeader.font = headerFont;
+    summaryHeader.eachCell(c => { c.fill = navyFill; });
+
+    const streamStats = {};
+    let grandTotal = 0;
+    rentEntries.forEach((f) => {
+      const amt = parseFloat(f.amount) || 0;
+      const stream = classifyRentStream(f);
+      grandTotal += amt;
+      if (!streamStats[stream]) streamStats[stream] = { count: 0, total: 0 };
+      streamStats[stream].count++;
+      streamStats[stream].total += amt;
+    });
+
+    const totalRow = summarySheet.addRow(['Total Rent Credits', grandTotal, `${rentEntries.length} Records`]);
+    totalRow.font = { bold: true };
+    totalRow.getCell(2).numFmt = '#,##0.00';
+
+    Object.entries(streamStats).forEach(([stream, stat]) => {
+      const r = summarySheet.addRow([stream, stat.total, `${stat.count} Records`]);
+      r.getCell(2).numFmt = '#,##0.00';
+    });
+
+    // Sheet 2: Complete Ledger
+    const ledgerSheet = wb.addWorksheet('Rent Ledger');
+    ledgerSheet.columns = [
+      { header: 'Sr.', key: 'sr', width: 6 },
+      { header: 'Fund ID', key: 'fund_id', width: 22 },
+      { header: 'Date', key: 'fund_date', width: 14 },
+      { header: 'Rent Type', key: 'rent_type', width: 26 },
+      { header: 'Party / Landlord', key: 'person_name', width: 26 },
+      { header: 'Amount (INR)', key: 'amount', width: 16 },
+      { header: 'Member', key: 'user_name', width: 18 },
+      { header: 'Notes', key: 'notes', width: 36 }
+    ];
+
+    const ledgerHeader = ledgerSheet.getRow(1);
+    ledgerHeader.font = headerFont;
+    ledgerHeader.eachCell(c => { c.fill = navyFill; });
+
+    rentEntries.forEach((f, idx) => {
+      const r = ledgerSheet.addRow({
+        sr: idx + 1,
+        fund_id: f.fund_id || f.id || '-',
+        fund_date: f.fund_date || '-',
+        rent_type: classifyRentStream(f),
+        person_name: f.person_name || '-',
+        amount: parseFloat(f.amount) || 0,
+        user_name: f.user_name || f.created_by || '-',
+        notes: f.notes || ''
+      });
+      r.getCell('amount').numFmt = '#,##0.00';
+    });
+
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', 'attachment; filename="Harsh_Rent_History_Complete.xlsx"');
-    const fileStream = fs.createReadStream(excelFilePath);
-    fileStream.pipe(res);
+    await wb.xlsx.write(res);
+    return res.end();
   } catch (error) {
     console.error('exportRentHistoryExcel error:', error);
     res.status(500).json({ success: false, message: 'Failed to export rent Excel sheet: ' + error.message });

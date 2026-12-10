@@ -34,6 +34,12 @@ export default function ExpenseEntryPage() {
   const [receiptFile, setReceiptFile] = useState(null);
   const [existingReceipt, setExistingReceipt] = useState('');
   const [receiptPreview, setReceiptPreview] = useState('');
+  const [receiptPreviewType, setReceiptPreviewType] = useState('none'); // 'image' | 'pdf' | 'none'
+
+  const isPdfUrl = (url = '') => {
+    const lower = url.toLowerCase();
+    return lower.endsWith('.pdf') || lower.startsWith('data:application/pdf');
+  };
 
   useEffect(() => {
     const loadInitData = async () => {
@@ -62,7 +68,13 @@ export default function ExpenseEntryPage() {
             setNotes(e.notes || '');
             if (e.receipt) {
               setExistingReceipt(e.receipt);
-              setReceiptPreview(e.receipt);
+              if (isPdfUrl(e.receipt)) {
+                setReceiptPreview('');
+                setReceiptPreviewType('pdf');
+              } else {
+                setReceiptPreview(e.receipt);
+                setReceiptPreviewType('image');
+              }
             }
           }
         }
@@ -86,8 +98,13 @@ export default function ExpenseEntryPage() {
       setReceiptFile(file);
       if (file.type.startsWith('image/')) {
         setReceiptPreview(URL.createObjectURL(file));
+        setReceiptPreviewType('image');
+      } else if (file.type === 'application/pdf') {
+        setReceiptPreview('');
+        setReceiptPreviewType('pdf');
       } else {
         setReceiptPreview('');
+        setReceiptPreviewType('none');
       }
     }
   };
@@ -106,6 +123,7 @@ export default function ExpenseEntryPage() {
     setAssignedUser('self');
     setReceiptFile(null);
     setReceiptPreview('');
+    setReceiptPreviewType('none');
   };
 
   const handleSubmit = async (e) => {
@@ -191,8 +209,10 @@ export default function ExpenseEntryPage() {
           <div className="row g-3">
             {/* Title */}
             <div className="col-md-8">
-              <label className="form-label fw-semibold">Expense Title / Item *</label>
+              <label htmlFor="expTitle" className="form-label fw-semibold">Expense Title / Item *</label>
               <input
+                id="expTitle"
+                name="title"
                 type="text"
                 className="form-control"
                 placeholder="e.g. Grocery shopping, Fuel, Team Lunch"
@@ -204,10 +224,12 @@ export default function ExpenseEntryPage() {
 
             {/* Amount */}
             <div className="col-md-4">
-              <label className="form-label fw-semibold">Amount (₹) *</label>
+              <label htmlFor="expAmount" className="form-label fw-semibold">Amount (₹) *</label>
               <div className="input-group">
                 <span className="input-group-text bg-light fw-bold">₹</span>
                 <input
+                  id="expAmount"
+                  name="amount"
                   type="number"
                   className="form-control"
                   step="0.01"
@@ -222,8 +244,10 @@ export default function ExpenseEntryPage() {
 
             {/* Category */}
             <div className="col-md-4">
-              <label className="form-label fw-semibold">Category *</label>
+              <label htmlFor="expCategory" className="form-label fw-semibold">Category *</label>
               <select
+                id="expCategory"
+                name="category"
                 className="form-select"
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
@@ -240,8 +264,10 @@ export default function ExpenseEntryPage() {
 
             {/* Payment Method */}
             <div className="col-md-4">
-              <label className="form-label fw-semibold">Payment Method *</label>
+              <label htmlFor="expPaymentMethod" className="form-label fw-semibold">Payment Method *</label>
               <select
+                id="expPaymentMethod"
+                name="payment_method"
                 className="form-select"
                 value={paymentMethod}
                 onChange={(e) => setPaymentMethod(e.target.value)}
@@ -258,8 +284,10 @@ export default function ExpenseEntryPage() {
             {/* Admin Member Assignment Scope */}
             {isAdmin && !isEditMode && (
               <div className="col-md-4">
-                <label className="form-label fw-semibold">Assign Expense To</label>
+                <label htmlFor="expAssignedUser" className="form-label fw-semibold">Assign Expense To</label>
                 <select
+                  id="expAssignedUser"
+                  name="assigned_user"
                   className="form-select"
                   value={assignedUser}
                   onChange={(e) => setAssignedUser(e.target.value)}
@@ -276,8 +304,10 @@ export default function ExpenseEntryPage() {
 
             {/* Date & Time */}
             <div className={`col-md-2 ${isAdmin && !isEditMode ? 'col-6' : 'col-6'}`}>
-              <label className="form-label fw-semibold">Date *</label>
+              <label htmlFor="expDate" className="form-label fw-semibold">Date *</label>
               <input
+                id="expDate"
+                name="expense_date"
                 type="date"
                 className="form-control"
                 value={expenseDate}
@@ -287,8 +317,10 @@ export default function ExpenseEntryPage() {
             </div>
 
             <div className={`col-md-2 ${isAdmin && !isEditMode ? 'col-6' : 'col-6'}`}>
-              <label className="form-label fw-semibold">Time</label>
+              <label htmlFor="expTime" className="form-label fw-semibold">Time</label>
               <input
+                id="expTime"
+                name="expense_time"
                 type="time"
                 className="form-control"
                 value={expenseTime}
@@ -298,8 +330,10 @@ export default function ExpenseEntryPage() {
 
             {/* Vendor */}
             <div className="col-md-6">
-              <label className="form-label fw-semibold">Vendor / Store Name</label>
+              <label htmlFor="expVendor" className="form-label fw-semibold">Vendor / Store Name</label>
               <input
+                id="expVendor"
+                name="vendor"
                 type="text"
                 className="form-control"
                 placeholder="e.g. DMart, Shell Petrol Pump, Amazon"
@@ -310,8 +344,10 @@ export default function ExpenseEntryPage() {
 
             {/* Location */}
             <div className="col-md-6">
-              <label className="form-label fw-semibold">Location / City</label>
+              <label htmlFor="expLocation" className="form-label fw-semibold">Location / City</label>
               <input
+                id="expLocation"
+                name="location"
                 type="text"
                 className="form-control"
                 placeholder="e.g. Ahmedabad, Surat, Online"
@@ -322,8 +358,10 @@ export default function ExpenseEntryPage() {
 
             {/* Description */}
             <div className="col-12">
-              <label className="form-label fw-semibold">Description / Item Details</label>
+              <label htmlFor="expDescription" className="form-label fw-semibold">Description / Item Details</label>
               <textarea
+                id="expDescription"
+                name="description"
                 className="form-control"
                 rows="2"
                 placeholder="Optional notes about the transaction..."
@@ -334,8 +372,10 @@ export default function ExpenseEntryPage() {
 
             {/* Remarks / Tags */}
             <div className="col-12">
-              <label className="form-label fw-semibold">Notes / Remarks</label>
+              <label htmlFor="expNotes" className="form-label fw-semibold">Notes / Remarks</label>
               <input
+                id="expNotes"
+                name="notes"
                 type="text"
                 className="form-control"
                 placeholder="Additional remarks or tracking tags"
@@ -346,8 +386,10 @@ export default function ExpenseEntryPage() {
 
             {/* Receipt Upload */}
             <div className="col-12">
-              <label className="form-label fw-semibold">Receipt Attachment (Image or PDF)</label>
+              <label htmlFor="expReceiptFile" className="form-label fw-semibold">Receipt Attachment (Image or PDF)</label>
               <input
+                id="expReceiptFile"
+                name="receipt"
                 type="file"
                 className="form-control"
                 accept="image/*,application/pdf"
@@ -357,7 +399,7 @@ export default function ExpenseEntryPage() {
                 Supported formats: JPG, JPEG, PNG, WEBP, PDF (Max 5MB)
               </div>
 
-              {receiptPreview && (
+              {receiptPreviewType === 'image' && receiptPreview && (
                 <div className="mt-3 p-2 border rounded glass-card d-inline-block">
                   <div className="small fw-semibold mb-1 text-muted">Receipt Preview:</div>
                   <img
@@ -369,10 +411,33 @@ export default function ExpenseEntryPage() {
                 </div>
               )}
 
-              {existingReceipt && !receiptPreview && (
+              {receiptPreviewType === 'pdf' && (
+                <div className="mt-3 p-3 border rounded glass-card d-inline-flex align-items-center gap-3">
+                  <i className="fa-solid fa-file-pdf text-danger fs-3"></i>
+                  <div>
+                    <div className="small fw-bold">PDF Receipt Attached</div>
+                    <div className="small text-muted">
+                      {receiptFile ? receiptFile.name : (existingReceipt.startsWith('data:') ? 'Stored PDF Receipt' : existingReceipt.split('/').pop())}
+                    </div>
+                  </div>
+                  {existingReceipt && !receiptFile && (
+                    <a
+                      href={existingReceipt}
+                      target="_blank"
+                      rel="noreferrer"
+                      download="receipt.pdf"
+                      className="btn btn-sm btn-outline-primary"
+                    >
+                      <i className="fa-solid fa-arrow-up-right-from-square me-1"></i> Open PDF
+                    </a>
+                  )}
+                </div>
+              )}
+
+              {existingReceipt && receiptPreviewType === 'none' && (
                 <div className="mt-2 small text-success">
                   <i className="fa-solid fa-file-check me-1"></i>
-                  Current receipt attached: <strong>{existingReceipt.split('/').pop()}</strong>
+                  Current receipt attached: <strong>{existingReceipt.startsWith('data:') ? 'Stored Receipt' : existingReceipt.split('/').pop()}</strong>
                 </div>
               )}
             </div>

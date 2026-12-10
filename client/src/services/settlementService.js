@@ -1,8 +1,8 @@
 import api from './api';
 
 export const settlementService = {
-  async getSettlements(params = {}) {
-    const res = await api.get('/settlements', { params });
+  async getSettlements(params = {}, options = {}) {
+    const res = await api.get('/settlements', { params, signal: options.signal });
     return res.data;
   },
 

@@ -6,8 +6,13 @@ const AuthContext = createContext();
 export const AuthProvider = ({ children }) => {
   const [token, setToken] = useState(() => localStorage.getItem('expense_jwt_token'));
   const [user, setUser] = useState(() => {
-    const cached = localStorage.getItem('expense_user_info');
-    return cached ? JSON.parse(cached) : null;
+    try {
+      const cached = localStorage.getItem('expense_user_info');
+      return cached ? JSON.parse(cached) : null;
+    } catch (e) {
+      localStorage.removeItem('expense_user_info');
+      return null;
+    }
   });
   const [loading, setLoading] = useState(true);
 

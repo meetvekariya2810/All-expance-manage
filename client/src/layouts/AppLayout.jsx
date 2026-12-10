@@ -1,34 +1,45 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Outlet } from 'react-router-dom';
 import Sidebar from '../components/Sidebar';
 import Header from '../components/Header';
 import { useAuth } from '../context/AuthContext';
 import { budgetService } from '../services/budgetService';
+import { getDefaultReportMonth } from '../utils/constants';
 
 export default function AppLayout() {
-  const { isAuthenticated, user } = useAuth();
+  const { isAuthenticated, user, loading: authLoading } = useAuth();
   const [isMobileOpen, setIsMobileOpen] = useState(false);
   const [budgetStatus, setBudgetStatus] = useState(null);
+  const [selectedMonth, setSelectedMonth] = useState(() => getDefaultReportMonth());
+
+  const userId = user?.id || user?._id || null;
+
+  const fetchBudgetAlert = useCallback(async (monthToCheck) => {
+    if (!isAuthenticated || authLoading || !userId) return;
+    try {
+      const data = await budgetService.getBudgets(monthToCheck);
+      if (data.success) {
+        setBudgetStatus(data);
+      }
+    } catch (e) {
+      // Ignore budget fetch errors for alert banner
+    }
+  }, [isAuthenticated, authLoading, userId]);
 
   useEffect(() => {
-    if (isAuthenticated) {
-      const fetchBudgetAlert = async () => {
-        try {
-          const data = await budgetService.getBudgets();
-          if (data.success) {
-            setBudgetStatus(data);
-          }
-        } catch (e) {
-          // Ignore budget fetch errors for alert
-        }
-      };
-      fetchBudgetAlert();
+    fetchBudgetAlert(selectedMonth);
 
-      const handleRefresh = () => fetchBudgetAlert();
-      window.addEventListener('app:refresh', handleRefresh);
-      return () => window.removeEventListener('app:refresh', handleRefresh);
-    }
-  }, [isAuthenticated, user]);
+    const handleRefresh = () => fetchBudgetAlert(selectedMonth);
+    const handleMonthChange = (e) => {
+      if (e?.detail) setSelectedMonth(e.detail);
+    };
+    window.addEventListener('app:refresh', handleRefresh);
+    window.addEventListener('app:month-change', handleMonthChange);
+    return () => {
+      window.removeEventListener('app:refresh', handleRefresh);
+      window.removeEventListener('app:month-change', handleMonthChange);
+    };
+  }, [fetchBudgetAlert, selectedMonth]);
 
   return (
     <div id="app-layout">

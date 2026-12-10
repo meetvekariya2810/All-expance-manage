@@ -173,7 +173,7 @@ export default function SettlementModal({ isOpen, onClose, onSuccess, initialSet
           <form onSubmit={handleSubmit}>
             {/* Person Name */}
             <div className="mb-3">
-              <label className="form-label fw-semibold" style={{ fontSize: '0.85rem', color: 'var(--text-main, #334155)' }}>
+              <label htmlFor="settleModalPerson" className="form-label fw-semibold" style={{ fontSize: '0.85rem', color: 'var(--text-main, #334155)' }}>
                 Person Name <span className="text-danger">*</span>
               </label>
               <div className="input-group">
@@ -188,6 +188,8 @@ export default function SettlementModal({ isOpen, onClose, onSuccess, initialSet
                   <i className="fa-solid fa-user"></i>
                 </span>
                 <input
+                  id="settleModalPerson"
+                  name="person_name"
                   type="text"
                   className="form-control"
                   placeholder="e.g. Rajesh"
@@ -208,7 +210,7 @@ export default function SettlementModal({ isOpen, onClose, onSuccess, initialSet
             {/* Amount & Settlement Type */}
             <div className="row g-2 mb-3">
               <div className="col-sm-7">
-                <label className="form-label fw-semibold" style={{ fontSize: '0.85rem', color: 'var(--text-main, #334155)' }}>
+                <label htmlFor="settleModalAmount" className="form-label fw-semibold" style={{ fontSize: '0.85rem', color: 'var(--text-main, #334155)' }}>
                   Amount (₹) <span className="text-danger">*</span>
                 </label>
                 <div className="input-group">
@@ -225,6 +227,8 @@ export default function SettlementModal({ isOpen, onClose, onSuccess, initialSet
                     ₹
                   </span>
                   <input
+                    id="settleModalAmount"
+                    name="amount"
                     type="number"
                     step="0.01"
                     min="0.01"
@@ -245,10 +249,12 @@ export default function SettlementModal({ isOpen, onClose, onSuccess, initialSet
               </div>
 
               <div className="col-sm-5">
-                <label className="form-label fw-semibold" style={{ fontSize: '0.85rem', color: 'var(--text-main, #334155)' }}>
+                <label htmlFor="settleModalType" className="form-label fw-semibold" style={{ fontSize: '0.85rem', color: 'var(--text-main, #334155)' }}>
                   Type <span className="text-danger">*</span>
                 </label>
                 <select
+                  id="settleModalType"
+                  name="settlement_type"
                   className="form-select"
                   value={formData.settlement_type}
                   onChange={(e) => setFormData({ ...formData, settlement_type: e.target.value })}
@@ -268,10 +274,12 @@ export default function SettlementModal({ isOpen, onClose, onSuccess, initialSet
             {/* Date & Status */}
             <div className="row g-2 mb-3">
               <div className="col-sm-7">
-                <label className="form-label fw-semibold" style={{ fontSize: '0.85rem', color: 'var(--text-main, #334155)' }}>
+                <label htmlFor="settleModalDate" className="form-label fw-semibold" style={{ fontSize: '0.85rem', color: 'var(--text-main, #334155)' }}>
                   Date <span className="text-danger">*</span>
                 </label>
                 <input
+                  id="settleModalDate"
+                  name="settlement_date"
                   type="date"
                   className="form-control"
                   required
@@ -288,10 +296,12 @@ export default function SettlementModal({ isOpen, onClose, onSuccess, initialSet
               </div>
 
               <div className="col-sm-5">
-                <label className="form-label fw-semibold" style={{ fontSize: '0.85rem', color: 'var(--text-main, #334155)' }}>
+                <label htmlFor="settleModalStatus" className="form-label fw-semibold" style={{ fontSize: '0.85rem', color: 'var(--text-main, #334155)' }}>
                   Status <span className="text-danger">*</span>
                 </label>
                 <select
+                  id="settleModalStatus"
+                  name="status"
                   className="form-select"
                   value={formData.status}
                   onChange={(e) => setFormData({ ...formData, status: e.target.value })}
@@ -310,10 +320,12 @@ export default function SettlementModal({ isOpen, onClose, onSuccess, initialSet
 
             {/* Notes */}
             <div className="mb-4">
-              <label className="form-label fw-semibold" style={{ fontSize: '0.85rem', color: 'var(--text-main, #334155)' }}>
+              <label htmlFor="settleModalNotes" className="form-label fw-semibold" style={{ fontSize: '0.85rem', color: 'var(--text-main, #334155)' }}>
                 Notes <span style={{ fontWeight: 'normal', color: 'var(--text-muted, #64748b)' }}>(Optional)</span>
               </label>
               <textarea
+                id="settleModalNotes"
+                name="notes"
                 className="form-control"
                 rows="2"
                 placeholder="Optional settlement notes or purpose..."

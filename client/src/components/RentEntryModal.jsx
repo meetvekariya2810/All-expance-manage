@@ -184,10 +184,12 @@ export default function RentEntryModal({ isOpen, onClose, onSuccess, initialRent
 
               {/* Rent Type Preset Selector */}
               <div className="mb-3">
-                <label className="form-label small fw-semibold text-muted mb-1">
+                <label htmlFor="rentModalType" className="form-label small fw-semibold text-muted mb-1">
                   Rent Type / Category <span className="text-danger">*</span>
                 </label>
                 <select
+                  id="rentModalType"
+                  name="rent_type"
                   className="form-select rounded-3 py-2"
                   value={formData.rent_type}
                   onChange={handleTypeChange}
@@ -208,7 +210,7 @@ export default function RentEntryModal({ isOpen, onClose, onSuccess, initialRent
 
               {/* Amount */}
               <div className="mb-3">
-                <label className="form-label small fw-semibold text-muted mb-1">
+                <label htmlFor="rentModalAmount" className="form-label small fw-semibold text-muted mb-1">
                   Rent Amount (₹ INR) <span className="text-danger">*</span>
                 </label>
                 <div className="input-group">
@@ -223,6 +225,8 @@ export default function RentEntryModal({ isOpen, onClose, onSuccess, initialRent
                     ₹
                   </span>
                   <input
+                    id="rentModalAmount"
+                    name="amount"
                     type="number"
                     step="0.01"
                     min="1"
@@ -242,10 +246,12 @@ export default function RentEntryModal({ isOpen, onClose, onSuccess, initialRent
               </div>
 
               <div className="mb-3">
-                <label className="form-label small fw-semibold text-muted mb-1">
+                <label htmlFor="rentModalParty" className="form-label small fw-semibold text-muted mb-1">
                   Landlord / Party Name <span className="text-danger">*</span>
                 </label>
                 <input
+                  id="rentModalParty"
+                  name="person_name"
                   type="text"
                   className="form-control rounded-3 py-2"
                   placeholder="e.g. Sangram Transport"
@@ -263,10 +269,12 @@ export default function RentEntryModal({ isOpen, onClose, onSuccess, initialRent
 
               {/* Date */}
               <div className="mb-3">
-                <label className="form-label small fw-semibold text-muted mb-1">
+                <label htmlFor="rentModalDate" className="form-label small fw-semibold text-muted mb-1">
                   Rent Credit Date <span className="text-danger">*</span>
                 </label>
                 <input
+                  id="rentModalDate"
+                  name="fund_date"
                   type="date"
                   className="form-control rounded-3 py-2"
                   value={formData.fund_date}
@@ -283,10 +291,12 @@ export default function RentEntryModal({ isOpen, onClose, onSuccess, initialRent
 
               {/* Notes */}
               <div className="mb-2">
-                <label className="form-label small fw-semibold text-muted mb-1">
+                <label htmlFor="rentModalNotes" className="form-label small fw-semibold text-muted mb-1">
                   Notes / Reference
                 </label>
                 <textarea
+                  id="rentModalNotes"
+                  name="notes"
                   className="form-control rounded-3"
                   rows="2"
                   placeholder="Optional remarks, cheque no., or agreement notes..."

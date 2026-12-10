@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { reportService } from '../services/reportService';
 import { useToast } from '../context/ToastContext';
 import { formatINR } from '../utils/constants';
@@ -8,25 +8,45 @@ export default function ReportsPage() {
   const { showToast } = useToast();
   const [metrics, setMetrics] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [exportEntity, setExportEntity] = useState('expenses'); // expenses, funds, settlements
+  const abortRef = useRef(null);
 
-  useEffect(() => {
-    const fetchMetrics = async () => {
-      setLoading(true);
-      try {
-        const data = await reportService.getSummaryMetrics();
-        if (data.success) {
-          setMetrics(data.metrics);
-        }
-      } catch (err) {
-        showToast('Error loading financial reports.', 'error');
-      } finally {
+  const fetchMetrics = useCallback(async () => {
+    if (abortRef.current) abortRef.current.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    setLoading(true);
+    setError('');
+    try {
+      const data = await reportService.getSummaryMetrics({}, { signal: controller.signal });
+      if (controller.signal.aborted) return;
+      if (data.success) {
+        setMetrics(data.metrics);
+      } else {
+        setError(data.message || 'Unable to load financial reports.');
+      }
+    } catch (err) {
+      if (err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED' || controller.signal.aborted) {
+        return;
+      }
+      const msg = err?.response?.data?.message || err?.message || 'Error loading financial reports.';
+      setError(msg);
+      showToast(msg, 'error');
+    } finally {
+      if (!controller.signal.aborted) {
         setLoading(false);
       }
-    };
-
-    fetchMetrics();
+    }
   }, [showToast]);
+
+  useEffect(() => {
+    fetchMetrics();
+    return () => {
+      if (abortRef.current) abortRef.current.abort();
+    };
+  }, [fetchMetrics]);
 
   const handleExport = async (type) => {
     const entityLabel = exportEntity === 'funds' ? 'Funds' : (exportEntity === 'settlements' ? 'Settlements' : 'Expenses');
@@ -98,7 +118,27 @@ export default function ReportsPage() {
         </div>
       </div>
 
+      {/* Error Banner with Retry */}
+      {error && (
+        <div className="alert alert-danger glass-card d-flex align-items-center justify-content-between flex-wrap gap-2 mb-4" role="alert">
+          <div className="d-flex align-items-center gap-2">
+            <i className="fa-solid fa-triangle-exclamation fs-5"></i>
+            <span><strong>Error loading financial reports: </strong>{error}</span>
+          </div>
+          <button type="button" className="btn btn-sm btn-danger" onClick={fetchMetrics}>
+            <i className="fa-solid fa-rotate-right me-1"></i> Retry
+          </button>
+        </div>
+      )}
+
       {/* Core Balance Summary Card */}
+      {loading && !metrics ? (
+        <div className="glass-card p-5 text-center text-muted mb-4">
+          <div className="spinner-border text-primary me-2" role="status"></div>
+          <span>Loading financial statements...</span>
+        </div>
+      ) : error && !metrics ? null : (
+      <>
       <div className="row g-3 mb-4">
         <div className="col-md-4">
           <div className="stat-card glass-card h-100 p-3" style={{ borderLeft: '4px solid #10b981' }}>
@@ -223,7 +263,7 @@ export default function ReportsPage() {
                   return (
                     <div key={person} className="mb-3">
                       <div className="d-flex justify-content-between mb-1 small">
-                        <span className="fw-semibold text-white">{person}</span>
+                        <span className="fw-semibold" style={{ color: 'var(--text-main, #0f172a)' }}>{person}</span>
                         <span className="text-success font-monospace">+{formatINR(amount)} ({percentage}%)</span>
                       </div>
                       <div className="progress" style={{ height: '8px', background: 'rgba(255, 255, 255, 0.08)' }}>
@@ -246,6 +286,8 @@ export default function ReportsPage() {
           </div>
         </div>
       </div>
+      </>
+      )}
     </div>
   );
 }

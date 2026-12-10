@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { settlementService } from '../services/settlementService';
 import { reportService } from '../services/reportService';
 import { useAuth } from '../context/AuthContext';
@@ -15,6 +15,8 @@ export default function SettlementPage() {
   const [personBreakdown, setPersonBreakdown] = useState([]);
   const [globalMetrics, setGlobalMetrics] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [pendingActionId, setPendingActionId] = useState(null);
 
   // Filters & Search
   const [searchTerm, setSearchTerm] = useState('');
@@ -24,9 +26,15 @@ export default function SettlementPage() {
   // Modals
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingSettlement, setEditingSettlement] = useState(null);
+  const abortRef = useRef(null);
 
   const fetchData = useCallback(async () => {
+    if (abortRef.current) abortRef.current.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     setLoading(true);
+    setError('');
     try {
       const params = {};
       if (searchTerm.trim()) params.search = searchTerm.trim();
@@ -34,24 +42,34 @@ export default function SettlementPage() {
       if (typeFilter !== 'all') params.settlement_type = typeFilter;
 
       const [settleRes, metricsRes] = await Promise.all([
-        settlementService.getSettlements(params),
-        reportService.getSummaryMetrics()
+        settlementService.getSettlements(params, { signal: controller.signal }),
+        reportService.getSummaryMetrics({}, { signal: controller.signal })
       ]);
+      if (controller.signal.aborted) return;
 
       if (settleRes.success) {
         setSettlements(settleRes.settlements || []);
         setSummary(settleRes.summary || null);
         setPersonBreakdown(settleRes.personBreakdown || []);
+      } else {
+        setError(settleRes.message || 'Failed to load settlement data.');
       }
 
       if (metricsRes.success) {
         setGlobalMetrics(metricsRes.metrics);
       }
     } catch (err) {
+      if (err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED' || controller.signal.aborted) {
+        return;
+      }
+      const msg = err?.response?.data?.message || err?.message || 'Failed to load settlement data.';
       console.error('Error fetching settlements:', err);
-      showToast('Failed to load settlement data.', 'error');
+      setError(msg);
+      showToast(msg, 'error');
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) {
+        setLoading(false);
+      }
     }
   }, [searchTerm, statusFilter, typeFilter, showToast]);
 
@@ -60,12 +78,17 @@ export default function SettlementPage() {
 
     const handleRefresh = () => fetchData();
     window.addEventListener('app:refresh', handleRefresh);
-    return () => window.removeEventListener('app:refresh', handleRefresh);
+    return () => {
+      if (abortRef.current) abortRef.current.abort();
+      window.removeEventListener('app:refresh', handleRefresh);
+    };
   }, [fetchData]);
 
   const handleToggleStatus = async (settle) => {
     const id = settle._id || settle.id || settle.settlement_id;
+    if (pendingActionId) return;
     const nextStatus = settle.status === 'Pending' ? 'Settled' : 'Pending';
+    setPendingActionId(id);
     try {
       await settlementService.updateSettlementStatus(id, nextStatus);
       showToast(`Settlement marked as ${nextStatus}.`, 'success');
@@ -73,14 +96,18 @@ export default function SettlementPage() {
       await fetchData();
     } catch (err) {
       showToast(err.response?.data?.message || 'Failed to update status.', 'error');
+    } finally {
+      setPendingActionId(null);
     }
   };
 
   const handleDeleteSettlement = async (settle) => {
     const id = settle._id || settle.id || settle.settlement_id;
-    const confirmMsg = `Delete Settlement "${settle.settlement_id}"?\n\nPerson: ${settle.person_name}\nAmount: ₹${(parseFloat(settle.amount) || 0).toLocaleString('en-IN')} (${settle.settlement_type})\n\nThis deletion is permanent in MongoDB Atlas.\n\nClick OK to confirm.`;
+    if (pendingActionId) return;
+    const confirmMsg = `Delete Settlement "${settle.settlement_id}"?\n\nPerson: ${settle.person_name}\nAmount: ₹${(parseFloat(settle.amount) || 0).toLocaleString('en-IN')} (${settle.settlement_type})\n\nThis deletion is permanent in MongoDB.\n\nClick OK to confirm.`;
     if (!window.confirm(confirmMsg)) return;
 
+    setPendingActionId(id);
     try {
       const res = await settlementService.deleteSettlement(id);
       showToast(res?.message || 'Settlement permanently deleted.', 'success');
@@ -88,6 +115,8 @@ export default function SettlementPage() {
       await fetchData();
     } catch (err) {
       showToast(err.response?.data?.message || 'Failed to delete settlement.', 'error');
+    } finally {
+      setPendingActionId(null);
     }
   };
 
@@ -126,18 +155,35 @@ export default function SettlementPage() {
         </div>
       </div>
 
+      {/* Error Banner with Retry (B01: never show zero balances as real data on error) */}
+      {error && (
+        <div className="alert alert-danger glass-card d-flex align-items-center justify-content-between flex-wrap gap-2 mb-4" role="alert">
+          <div className="d-flex align-items-center gap-2">
+            <i className="fa-solid fa-triangle-exclamation fs-5"></i>
+            <div>
+              <strong>Unable to load settlements: </strong>
+              <span>{error}</span>
+            </div>
+          </div>
+          <button type="button" className="btn btn-sm btn-danger" onClick={fetchData}>
+            <i className="fa-solid fa-rotate-right me-1"></i> Retry
+          </button>
+        </div>
+      )}
+
       {/* Top Financial Position Grid */}
+      {!(error && !globalMetrics && !summary) && (
       <div className="row g-3 mb-4">
         {/* Total Funds */}
         <div className="col-sm-6 col-lg-3">
           <div className="stat-card glass-card p-3 h-100" style={{ borderLeft: '4px solid #10b981' }}>
-            <div className="stat-card-title text-uppercase" style={{ fontSize: '0.75rem', color: '#94a3b8' }}>
+            <div className="stat-card-title text-uppercase" style={{ fontSize: '0.75rem', color: 'var(--text-muted, #94a3b8)' }}>
               Total Funds In
             </div>
             <div className="stat-card-value my-1" style={{ fontSize: '1.5rem', fontWeight: 700, color: '#10b981' }}>
-              +{formatINR(globalMetrics?.totalFunds || 0)}
+              {loading && !globalMetrics ? '...' : `+${formatINR(globalMetrics?.totalFunds || 0)}`}
             </div>
-            <div className="stat-card-subtitle" style={{ fontSize: '0.75rem', color: '#64748b' }}>
+            <div className="stat-card-subtitle" style={{ fontSize: '0.75rem', color: 'var(--text-muted, #64748b)' }}>
               Money added to account
             </div>
           </div>
@@ -146,13 +192,13 @@ export default function SettlementPage() {
         {/* Total Expenses */}
         <div className="col-sm-6 col-lg-3">
           <div className="stat-card glass-card p-3 h-100" style={{ borderLeft: '4px solid #ef4444' }}>
-            <div className="stat-card-title text-uppercase" style={{ fontSize: '0.75rem', color: '#94a3b8' }}>
+            <div className="stat-card-title text-uppercase" style={{ fontSize: '0.75rem', color: 'var(--text-muted, #94a3b8)' }}>
               Total Expenses Out
             </div>
             <div className="stat-card-value my-1" style={{ fontSize: '1.5rem', fontWeight: 700, color: '#ef4444' }}>
-              -{formatINR(globalMetrics?.totalSpending || 0)}
+              {loading && !globalMetrics ? '...' : `-${formatINR(globalMetrics?.totalSpending || 0)}`}
             </div>
-            <div className="stat-card-subtitle" style={{ fontSize: '0.75rem', color: '#64748b' }}>
+            <div className="stat-card-subtitle" style={{ fontSize: '0.75rem', color: 'var(--text-muted, #64748b)' }}>
               Expenditures spent
             </div>
           </div>
@@ -161,13 +207,13 @@ export default function SettlementPage() {
         {/* Available Balance */}
         <div className="col-sm-6 col-lg-3">
           <div className="stat-card glass-card p-3 h-100" style={{ borderLeft: '4px solid #3b82f6' }}>
-            <div className="stat-card-title text-uppercase" style={{ fontSize: '0.75rem', color: '#94a3b8' }}>
+            <div className="stat-card-title text-uppercase" style={{ fontSize: '0.75rem', color: 'var(--text-muted, #94a3b8)' }}>
               Available Balance
             </div>
             <div className="stat-card-value my-1" style={{ fontSize: '1.5rem', fontWeight: 700, color: (globalMetrics?.availableBalance || 0) >= 0 ? '#3b82f6' : '#ef4444' }}>
-              {formatINR(globalMetrics?.availableBalance || 0)}
+              {loading && !globalMetrics ? '...' : formatINR(globalMetrics?.availableBalance || 0)}
             </div>
-            <div className="stat-card-subtitle" style={{ fontSize: '0.75rem', color: '#64748b' }}>
+            <div className="stat-card-subtitle" style={{ fontSize: '0.75rem', color: 'var(--text-muted, #64748b)' }}>
               Funds - Expenses
             </div>
           </div>
@@ -176,18 +222,19 @@ export default function SettlementPage() {
         {/* Unsettled Pending Amount */}
         <div className="col-sm-6 col-lg-3">
           <div className="stat-card glass-card p-3 h-100" style={{ borderLeft: '4px solid #f59e0b' }}>
-            <div className="stat-card-title text-uppercase" style={{ fontSize: '0.75rem', color: '#94a3b8' }}>
+            <div className="stat-card-title text-uppercase" style={{ fontSize: '0.75rem', color: 'var(--text-muted, #94a3b8)' }}>
               Unsettled / Pending
             </div>
             <div className="stat-card-value my-1" style={{ fontSize: '1.5rem', fontWeight: 700, color: '#f59e0b' }}>
-              {formatINR(summary?.pendingAmount || 0)}
+              {loading && !summary ? '...' : formatINR(summary?.pendingAmount || 0)}
             </div>
-            <div className="stat-card-subtitle" style={{ fontSize: '0.75rem', color: '#64748b' }}>
-              {summary?.pendingCount || 0} pending settlements
+            <div className="stat-card-subtitle" style={{ fontSize: '0.75rem', color: 'var(--text-muted, #64748b)' }}>
+              {loading && !summary ? 'Loading...' : `${summary?.pendingCount || 0} pending settlements`}
             </div>
           </div>
         </div>
       </div>
+      )}
 
       {/* Person-wise Ledger Breakdown */}
       {personBreakdown.length > 0 && (
@@ -249,7 +296,10 @@ export default function SettlementPage() {
               <span className="input-group-text" style={{ background: 'var(--hover-bg, #f1f5f9)', color: 'var(--text-muted, #64748b)', borderColor: 'var(--border-color, #cbd5e1)' }}>
                 <i className="fa-solid fa-search"></i>
               </span>
+              <label htmlFor="settlementSearchInput" className="visually-hidden">Search settlements</label>
               <input
+                id="settlementSearchInput"
+                name="settlementSearch"
                 type="text"
                 className="form-control"
                 placeholder="Search settlements by Person, ID, notes..."
@@ -266,7 +316,11 @@ export default function SettlementPage() {
           </div>
 
           <div className="col-6 col-md-3">
+            <label htmlFor="settlementStatusFilter" className="visually-hidden">Filter by status</label>
             <select
+              id="settlementStatusFilter"
+              name="statusFilter"
+              aria-label="Filter by settlement status"
               className="form-select"
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
@@ -279,7 +333,11 @@ export default function SettlementPage() {
           </div>
 
           <div className="col-6 col-md-3">
+            <label htmlFor="settlementTypeFilter" className="visually-hidden">Filter by type</label>
             <select
+              id="settlementTypeFilter"
+              name="typeFilter"
+              aria-label="Filter by settlement type"
               className="form-select"
               value={typeFilter}
               onChange={(e) => setTypeFilter(e.target.value)}
@@ -332,6 +390,15 @@ export default function SettlementPage() {
                     </div>
                   </td>
                 </tr>
+              ) : error ? (
+                <tr>
+                  <td colSpan="8" className="text-center py-5">
+                    <p className="text-danger fw-semibold mb-2">{error}</p>
+                    <button type="button" className="btn btn-sm btn-primary-custom" onClick={fetchData}>
+                      <i className="fa-solid fa-rotate-right me-1"></i> Retry Loading Settlements
+                    </button>
+                  </td>
+                </tr>
               ) : settlements.length === 0 ? (
                 <tr>
                   <td colSpan="8" className="text-center py-5 text-muted">
@@ -370,6 +437,7 @@ export default function SettlementPage() {
                         className={`badge border-0 py-1 px-2 rounded-pill ${s.status === 'Settled' ? 'bg-success text-white' : 'bg-warning text-dark'}`}
                         style={{ cursor: 'pointer' }}
                         title="Click to toggle status"
+                        disabled={pendingActionId === (s._id || s.id || s.settlement_id)}
                         onClick={() => handleToggleStatus(s)}
                       >
                         <i className={`fa-solid ${s.status === 'Settled' ? 'fa-check-circle' : 'fa-clock'} me-1`}></i>
@@ -392,6 +460,7 @@ export default function SettlementPage() {
                         <button
                           className="btn btn-outline-danger border-0"
                           title="Delete Settlement"
+                          disabled={pendingActionId === (s._id || s.id || s.settlement_id)}
                           onClick={() => handleDeleteSettlement(s)}
                         >
                           <i className="fa-solid fa-trash-can"></i>

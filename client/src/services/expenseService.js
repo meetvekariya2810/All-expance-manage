@@ -1,4 +1,5 @@
 import api from './api';
+import { extractApiErrorMessage } from '../utils/constants';
 
 // Helper to trigger browser file download from Blob
 const triggerBlobDownload = (blob, filename) => {
@@ -15,23 +16,30 @@ const triggerBlobDownload = (blob, filename) => {
   }, 100);
 };
 
-export const expenseService = {
-  async getExpenses(params = {}) {
-    const res = await api.get('/expenses', { params });
-    return res.data;
-  },
-
-  async getRentHistory(params = {}) {
-    const res = await api.get('/expenses/rent-history', { params });
-    return res.data;
-  },
-
-  async exportRentExcel() {
-    const res = await api.get('/expenses/rent-history/excel', {
-      responseType: 'blob'
-    });
-    triggerBlobDownload(new Blob([res.data]), 'Harsh_Rent_History_Complete.xlsx');
+const downloadBlobWithError = async (urlPath, params, filename, mimeType) => {
+  try {
+    const res = await api.get(urlPath, { params, responseType: 'blob' });
+    triggerBlobDownload(mimeType ? new Blob([res.data], { type: mimeType }) : new Blob([res.data]), filename);
     return true;
+  } catch (err) {
+    const msg = await extractApiErrorMessage(err, 'Failed to download file.');
+    throw new Error(msg);
+  }
+};
+
+export const expenseService = {
+  async getExpenses(params = {}, options = {}) {
+    const res = await api.get('/expenses', { params, signal: options.signal });
+    return res.data;
+  },
+
+  async getRentHistory(params = {}, options = {}) {
+    const res = await api.get('/expenses/rent-history', { params, signal: options.signal });
+    return res.data;
+  },
+
+  async exportRentExcel(params = {}) {
+    return downloadBlobWithError('/expenses/rent-history/excel', params, 'Harsh_Rent_History_Complete.xlsx');
   },
 
   async generateHarshRent() {
@@ -83,19 +91,11 @@ export const expenseService = {
   // --- Bulk Data Import & Export Methods ---
 
   async downloadExcelTemplate() {
-    const res = await api.get('/expenses/import/template', {
-      responseType: 'blob'
-    });
-    triggerBlobDownload(new Blob([res.data]), 'Expense_Import_Template.xlsx');
-    return true;
+    return downloadBlobWithError('/expenses/import/template', {}, 'Expense_Import_Template.xlsx');
   },
 
   async downloadCsvTemplate() {
-    const res = await api.get('/expenses/import/template.csv', {
-      responseType: 'blob'
-    });
-    triggerBlobDownload(new Blob([res.data], { type: 'text/csv' }), 'Expense_Import_Template.csv');
-    return true;
+    return downloadBlobWithError('/expenses/import/template.csv', {}, 'Expense_Import_Template.csv', 'text/csv');
   },
 
   async validateImport(formData) {
@@ -121,22 +121,12 @@ export const expenseService = {
   },
 
   async exportExpensesExcel(params = {}) {
-    const res = await api.get('/expenses/export/excel', {
-      params,
-      responseType: 'blob'
-    });
     const timestamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    triggerBlobDownload(new Blob([res.data]), `Expense_Records_${timestamp}.xlsx`);
-    return true;
+    return downloadBlobWithError('/expenses/export/excel', params, `Expense_Records_${timestamp}.xlsx`);
   },
 
   async exportExpensesCSV(params = {}) {
-    const res = await api.get('/expenses/export/csv', {
-      params,
-      responseType: 'blob'
-    });
     const timestamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    triggerBlobDownload(new Blob([res.data], { type: 'text/csv' }), `Expense_Records_${timestamp}.csv`);
-    return true;
+    return downloadBlobWithError('/expenses/export/csv', params, `Expense_Records_${timestamp}.csv`, 'text/csv');
   }
 };

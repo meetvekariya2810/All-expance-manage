@@ -36,6 +36,15 @@ export default function BulkImportExportPage() {
   const [userList, setUserList] = useState([]);
 
   const fileInputRef = useRef(null);
+  const redirectTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (redirectTimerRef.current) {
+        clearTimeout(redirectTimerRef.current);
+      }
+    };
+  }, []);
 
   // ==========================================
   // 2. EXPORT STATE
@@ -61,18 +70,22 @@ export default function BulkImportExportPage() {
   const [selectedBatchDetails, setSelectedBatchDetails] = useState(null);
   const [batchDetailsLoading, setBatchDetailsLoading] = useState(false);
 
-  // Load initial categories & users
+  // Load initial categories & users (B06: read categories / users response keys)
   useEffect(() => {
     const loadPrerequisites = async () => {
       try {
         const catRes = await categoryService.getCategories();
-        if (catRes.success && catRes.data) setCategories(catRes.data);
+        if (catRes.success) {
+          setCategories(catRes.categories || catRes.data || []);
+        }
       } catch (e) {}
 
       if (isAdmin) {
         try {
           const userRes = await userService.getUsers();
-          if (userRes.success && userRes.data) setUserList(userRes.data);
+          if (userRes.success) {
+            setUserList(userRes.users || userRes.data || []);
+          }
         } catch (e) {}
       }
     };
@@ -212,8 +225,11 @@ export default function BulkImportExportPage() {
     try {
       const formData = new FormData();
       formData.append('file', file);
-      if (Object.keys(customMapping).length > 0) {
-        formData.append('column_mapping', JSON.stringify(customMapping));
+      const sanitizedMapping = Object.fromEntries(
+        Object.entries(customMapping).filter(([, v]) => Number.isInteger(v) && v >= 0)
+      );
+      if (Object.keys(sanitizedMapping).length > 0) {
+        formData.append('column_mapping', JSON.stringify(sanitizedMapping));
       }
 
       setUploadProgress(60);
@@ -265,8 +281,9 @@ export default function BulkImportExportPage() {
         setImportReport(res.data);
         showToast('Import completed successfully. Your expense records are now available in My Expense History.', 'success');
 
-        // Automatically navigate to My Expense History after brief display
-        setTimeout(() => {
+        // Automatically navigate to My Expense History after brief display (cleared on unmount)
+        if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current);
+        redirectTimerRef.current = setTimeout(() => {
           navigate('/expenses');
         }, 1800);
       } else {
@@ -524,7 +541,10 @@ export default function BulkImportExportPage() {
               onDrop={handleDrop}
               onClick={() => fileInputRef.current && fileInputRef.current.click()}
             >
+              <label htmlFor="bulkImportFileInput" className="visually-hidden">Upload Spreadsheet File</label>
               <input
+                id="bulkImportFileInput"
+                name="bulkImportFile"
                 ref={fileInputRef}
                 type="file"
                 className="d-none"
@@ -611,11 +631,19 @@ export default function BulkImportExportPage() {
                   {validationResult && validationResult.columnsDetected && (
                     <>
                       <div className="col-12 col-md-3">
-                        <label className="form-label small fw-bold text-muted">Date Column *</label>
+                        <label htmlFor="mapDateCol" className="form-label small fw-bold text-muted">Date Column *</label>
                         <select
+                          id="mapDateCol"
+                          name="mapExpenseDate"
                           className="form-select form-select-sm"
-                          value={customMapping.expense_date !== undefined ? customMapping.expense_date : ''}
-                          onChange={(e) => setCustomMapping({ ...customMapping, expense_date: parseInt(e.target.value) })}
+                          value={Number.isInteger(customMapping.expense_date) ? customMapping.expense_date : ''}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setCustomMapping({
+                              ...customMapping,
+                              expense_date: val === '' ? undefined : parseInt(val, 10)
+                            });
+                          }}
                         >
                           <option value="">-- Select Header --</option>
                           {validationResult.columnsDetected.map((col, idx) => (
@@ -625,11 +653,19 @@ export default function BulkImportExportPage() {
                       </div>
 
                       <div className="col-12 col-md-3">
-                        <label className="form-label small fw-bold text-muted">Title / Description *</label>
+                        <label htmlFor="mapTitleCol" className="form-label small fw-bold text-muted">Title / Description *</label>
                         <select
+                          id="mapTitleCol"
+                          name="mapTitle"
                           className="form-select form-select-sm"
-                          value={customMapping.title !== undefined ? customMapping.title : ''}
-                          onChange={(e) => setCustomMapping({ ...customMapping, title: parseInt(e.target.value) })}
+                          value={Number.isInteger(customMapping.title) ? customMapping.title : ''}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setCustomMapping({
+                              ...customMapping,
+                              title: val === '' ? undefined : parseInt(val, 10)
+                            });
+                          }}
                         >
                           <option value="">-- Select Header --</option>
                           {validationResult.columnsDetected.map((col, idx) => (
@@ -639,11 +675,19 @@ export default function BulkImportExportPage() {
                       </div>
 
                       <div className="col-12 col-md-3">
-                        <label className="form-label small fw-bold text-muted">Amount Column *</label>
+                        <label htmlFor="mapAmountCol" className="form-label small fw-bold text-muted">Amount Column *</label>
                         <select
+                          id="mapAmountCol"
+                          name="mapAmount"
                           className="form-select form-select-sm"
-                          value={customMapping.amount !== undefined ? customMapping.amount : ''}
-                          onChange={(e) => setCustomMapping({ ...customMapping, amount: parseInt(e.target.value) })}
+                          value={Number.isInteger(customMapping.amount) ? customMapping.amount : ''}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setCustomMapping({
+                              ...customMapping,
+                              amount: val === '' ? undefined : parseInt(val, 10)
+                            });
+                          }}
                         >
                           <option value="">-- Select Header --</option>
                           {validationResult.columnsDetected.map((col, idx) => (
@@ -653,11 +697,19 @@ export default function BulkImportExportPage() {
                       </div>
 
                       <div className="col-12 col-md-3">
-                        <label className="form-label small fw-bold text-muted">Category Column</label>
+                        <label htmlFor="mapCategoryCol" className="form-label small fw-bold text-muted">Category Column</label>
                         <select
+                          id="mapCategoryCol"
+                          name="mapCategory"
                           className="form-select form-select-sm"
-                          value={customMapping.category !== undefined ? customMapping.category : ''}
-                          onChange={(e) => setCustomMapping({ ...customMapping, category: parseInt(e.target.value) })}
+                          value={Number.isInteger(customMapping.category) ? customMapping.category : ''}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setCustomMapping({
+                              ...customMapping,
+                              category: val === '' ? undefined : parseInt(val, 10)
+                            });
+                          }}
                         >
                           <option value="">-- Default / Auto --</option>
                           {validationResult.columnsDetected.map((col, idx) => (
@@ -671,34 +723,39 @@ export default function BulkImportExportPage() {
               </div>
             )}
 
-            {/* Admin Target User Selection */}
-            {isAdmin && file && (
+            {/* Import Options: Duplicate Handling (all users) & Admin Assignment Policy */}
+            {file && (
               <div className="glass-card p-3 mt-3 bg-light-subtle">
                 <div className="row g-2 align-items-center">
-                  <div className="col-12 col-md-6">
-                    <label className="form-label fw-bold small text-muted mb-1">
-                      <i className="fa-solid fa-user-gear me-1 text-primary"></i>
-                      Admin Assignment Policy:
-                    </label>
-                    <select
-                      className="form-select form-select-sm"
-                      value={adminTargetUser}
-                      onChange={(e) => setAdminTargetUser(e.target.value)}
-                    >
-                      <option value="auto">Auto: Resolve 'username' column, or attribute to logged-in user</option>
-                      {userList.map(u => (
-                        <option key={u._id || u.id} value={u.username}>
-                          Assign all records to {u.name} (@{u.username})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="col-12 col-md-6">
-                    <div className="form-check mt-3">
+                  {isAdmin && (
+                    <div className="col-12 col-md-6">
+                      <label htmlFor="adminTargetUserSelect" className="form-label fw-bold small text-muted mb-1">
+                        <i className="fa-solid fa-user-gear me-1 text-primary"></i>
+                        Admin Assignment Policy:
+                      </label>
+                      <select
+                        id="adminTargetUserSelect"
+                        name="adminTargetUser"
+                        className="form-select form-select-sm"
+                        value={adminTargetUser}
+                        onChange={(e) => setAdminTargetUser(e.target.value)}
+                      >
+                        <option value="auto">Auto: Resolve 'username' column, or attribute to logged-in user</option>
+                        {userList.map(u => (
+                          <option key={u._id || u.id} value={u.username}>
+                            Assign all records to {u.name} (@{u.username})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  <div className={`col-12 ${isAdmin ? 'col-md-6' : ''}`}>
+                    <div className={`form-check ${isAdmin ? 'mt-3' : ''}`}>
                       <input
                         className="form-check-input"
                         type="checkbox"
                         id="skipDuplicatesCheck"
+                        name="skipDuplicates"
                         checked={skipDuplicates}
                         onChange={(e) => setSkipDuplicates(e.target.checked)}
                       />
@@ -918,8 +975,10 @@ export default function BulkImportExportPage() {
           {/* Export Filter Form */}
           <div className="row g-3 mb-4">
             <div className="col-12 col-md-3">
-              <label className="form-label small fw-bold text-muted">From Date</label>
+              <label htmlFor="exportStartDate" className="form-label small fw-bold text-muted">From Date</label>
               <input
+                id="exportStartDate"
+                name="exportStartDate"
                 type="date"
                 className="form-control"
                 value={exportStartDate}
@@ -928,8 +987,10 @@ export default function BulkImportExportPage() {
             </div>
 
             <div className="col-12 col-md-3">
-              <label className="form-label small fw-bold text-muted">To Date</label>
+              <label htmlFor="exportEndDate" className="form-label small fw-bold text-muted">To Date</label>
               <input
+                id="exportEndDate"
+                name="exportEndDate"
                 type="date"
                 className="form-control"
                 value={exportEndDate}
@@ -938,8 +999,10 @@ export default function BulkImportExportPage() {
             </div>
 
             <div className="col-12 col-md-3">
-              <label className="form-label small fw-bold text-muted">Category</label>
+              <label htmlFor="exportCategorySelect" className="form-label small fw-bold text-muted">Category</label>
               <select
+                id="exportCategorySelect"
+                name="exportCategory"
                 className="form-select"
                 value={exportCategory}
                 onChange={(e) => setExportCategory(e.target.value)}
@@ -954,8 +1017,10 @@ export default function BulkImportExportPage() {
             </div>
 
             <div className="col-12 col-md-3">
-              <label className="form-label small fw-bold text-muted">Payment Method</label>
+              <label htmlFor="exportPaymentSelect" className="form-label small fw-bold text-muted">Payment Method</label>
               <select
+                id="exportPaymentSelect"
+                name="exportPayment"
                 className="form-select"
                 value={exportPayment}
                 onChange={(e) => setExportPayment(e.target.value)}
@@ -969,8 +1034,10 @@ export default function BulkImportExportPage() {
 
             {isAdmin && (
               <div className="col-12 col-md-3">
-                <label className="form-label small fw-bold text-muted">Filter by Member (Admin)</label>
+                <label htmlFor="exportPersonSelect" className="form-label small fw-bold text-muted">Filter by Member (Admin)</label>
                 <select
+                  id="exportPersonSelect"
+                  name="exportPerson"
                   className="form-select"
                   value={exportPerson}
                   onChange={(e) => setExportPerson(e.target.value)}
@@ -986,8 +1053,10 @@ export default function BulkImportExportPage() {
             )}
 
             <div className="col-12 col-md-3">
-              <label className="form-label small fw-bold text-muted">Min Amount (₹)</label>
+              <label htmlFor="exportMinAmount" className="form-label small fw-bold text-muted">Min Amount (₹)</label>
               <input
+                id="exportMinAmount"
+                name="exportMinAmount"
                 type="number"
                 className="form-control"
                 placeholder="e.g. 500"
@@ -997,8 +1066,10 @@ export default function BulkImportExportPage() {
             </div>
 
             <div className="col-12 col-md-3">
-              <label className="form-label small fw-bold text-muted">Max Amount (₹)</label>
+              <label htmlFor="exportMaxAmount" className="form-label small fw-bold text-muted">Max Amount (₹)</label>
               <input
+                id="exportMaxAmount"
+                name="exportMaxAmount"
                 type="number"
                 className="form-control"
                 placeholder="e.g. 50000"
@@ -1008,8 +1079,10 @@ export default function BulkImportExportPage() {
             </div>
 
             <div className="col-12 col-md-3">
-              <label className="form-label small fw-bold text-muted">Keyword Search</label>
+              <label htmlFor="exportSearchInput" className="form-label small fw-bold text-muted">Keyword Search</label>
               <input
+                id="exportSearchInput"
+                name="exportSearch"
                 type="text"
                 className="form-control"
                 placeholder="Search title, vendor..."

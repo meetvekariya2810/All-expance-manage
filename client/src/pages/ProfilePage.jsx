@@ -108,8 +108,10 @@ export default function ProfilePage() {
 
             <form onSubmit={handleUpdateProfile}>
               <div className="mb-3">
-                <label className="form-label fw-semibold">Full Name *</label>
+                <label htmlFor="profileFullName" className="form-label fw-semibold">Full Name *</label>
                 <input
+                  id="profileFullName"
+                  name="name"
                   type="text"
                   className="form-control"
                   value={name}
@@ -119,8 +121,10 @@ export default function ProfilePage() {
               </div>
 
               <div className="mb-3">
-                <label className="form-label fw-semibold">Username</label>
+                <label htmlFor="profileUsername" className="form-label fw-semibold">Username</label>
                 <input
+                  id="profileUsername"
+                  name="username"
                   type="text"
                   className="form-control bg-light"
                   value={user?.username || ''}
@@ -129,8 +133,10 @@ export default function ProfilePage() {
               </div>
 
               <div className="mb-3">
-                <label className="form-label fw-semibold">Email Address *</label>
+                <label htmlFor="profileEmail" className="form-label fw-semibold">Email Address *</label>
                 <input
+                  id="profileEmail"
+                  name="email"
                   type="email"
                   className="form-control"
                   value={email}
@@ -140,8 +146,10 @@ export default function ProfilePage() {
               </div>
 
               <div className="mb-3">
-                <label className="form-label fw-semibold">Mobile Number</label>
+                <label htmlFor="profileMobile" className="form-label fw-semibold">Mobile Number</label>
                 <input
+                  id="profileMobile"
+                  name="mobile"
                   type="tel"
                   className="form-control"
                   placeholder="e.g. +91 9876543210"
@@ -151,8 +159,10 @@ export default function ProfilePage() {
               </div>
 
               <div className="mb-3">
-                <label className="form-label fw-semibold">System Role</label>
+                <label htmlFor="profileRole" className="form-label fw-semibold">System Role</label>
                 <input
+                  id="profileRole"
+                  name="role"
                   type="text"
                   className="form-control bg-light fw-bold text-primary"
                   value={user?.role === 'admin' ? 'MAIN ADMIN / OWNER' : 'SUB ADMIN / USER'}
@@ -181,9 +191,12 @@ export default function ProfilePage() {
 
             <form onSubmit={handleChangePassword}>
               <div className="mb-3">
-                <label className="form-label fw-semibold">Current Password *</label>
+                <label htmlFor="currentPasswordInput" className="form-label fw-semibold">Current Password *</label>
                 <input
+                  id="currentPasswordInput"
+                  name="oldPassword"
                   type="password"
+                  autoComplete="current-password"
                   className="form-control"
                   placeholder="Enter current password"
                   value={oldPassword}
@@ -193,9 +206,12 @@ export default function ProfilePage() {
               </div>
 
               <div className="mb-3">
-                <label className="form-label fw-semibold">New Password *</label>
+                <label htmlFor="newPasswordInput" className="form-label fw-semibold">New Password *</label>
                 <input
+                  id="newPasswordInput"
+                  name="newPassword"
                   type="password"
+                  autoComplete="new-password"
                   className="form-control"
                   placeholder="Minimum 4 characters"
                   value={newPassword}
@@ -206,9 +222,12 @@ export default function ProfilePage() {
               </div>
 
               <div className="mb-3">
-                <label className="form-label fw-semibold">Confirm New Password *</label>
+                <label htmlFor="confirmPasswordInput" className="form-label fw-semibold">Confirm New Password *</label>
                 <input
+                  id="confirmPasswordInput"
+                  name="confirmPassword"
                   type="password"
+                  autoComplete="new-password"
                   className="form-control"
                   placeholder="Re-enter new password"
                   value={confirmPassword}

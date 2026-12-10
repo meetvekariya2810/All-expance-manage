@@ -17,7 +17,7 @@ const SYSTEM_PAGES = [
   },
   {
     title: 'Add Expense',
-    path: '/add-expense',
+    path: '/expenses/new',
     icon: 'fa-circle-plus',
     color: '#ef4444',
     category: 'Expenses',
@@ -114,8 +114,26 @@ const SYSTEM_PAGES = [
     desc: 'Create, edit and manage team members and sub-accounts',
     keywords: ['users', 'members', 'admin', 'accounts', 'permissions', 'harsh', 'meet', 'roles'],
     adminOnly: true
+  },
+  {
+    title: 'Expense Monitoring',
+    path: '/monitoring',
+    icon: 'fa-users-viewfinder',
+    color: '#0ea5e9',
+    category: 'Admin',
+    desc: 'Centralized admin expense monitoring across all team members',
+    keywords: ['monitoring', 'audit', 'team', 'admin', 'bhavik', 'meet', 'harsh'],
+    adminOnly: true
   }
 ];
+
+const EMPTY_RESULTS = {
+  expenses: [],
+  funds: [],
+  settlements: [],
+  categories: [],
+  users: []
+};
 
 export default function GlobalSearch() {
   const { user } = useAuth();
@@ -123,20 +141,19 @@ export default function GlobalSearch() {
   const navigate = useNavigate();
 
   const [query, setQuery] = useState('');
+  const [resultsQuery, setResultsQuery] = useState('');
   const [isOpen, setIsOpen] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [results, setResults] = useState({
-    expenses: [],
-    funds: [],
-    settlements: [],
-    categories: [],
-    users: []
-  });
+  const [searchError, setSearchError] = useState('');
+  const [results, setResults] = useState(EMPTY_RESULTS);
   const [selectedIndex, setSelectedIndex] = useState(-1);
 
   const containerRef = useRef(null);
   const inputRef = useRef(null);
   const debounceTimerRef = useRef(null);
+  const abortControllerRef = useRef(null);
+  const requestSeqRef = useRef(0);
+  const latestQueryRef = useRef('');
 
   const isAdmin = user?.role === 'admin';
 
@@ -154,55 +171,88 @@ export default function GlobalSearch() {
     }).slice(0, 4);
   }, [query, isAdmin]);
 
-  // 2. Fetch backend search results with debouncing
+  // 2. Fetch backend search results with debouncing + AbortController + sequence guard (B04)
   useEffect(() => {
     if (debounceTimerRef.current) {
       clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
     }
 
     const trimmed = query.trim();
+    latestQueryRef.current = trimmed;
+    const seq = ++requestSeqRef.current;
+
     if (!trimmed) {
-      setResults({
-        expenses: [],
-        funds: [],
-        settlements: [],
-        categories: [],
-        users: []
-      });
+      setResults(EMPTY_RESULTS);
+      setResultsQuery('');
+      setSearchError('');
       setLoading(false);
       return;
     }
 
     setLoading(true);
+    setSearchError('');
+    setResults(EMPTY_RESULTS);
+
     debounceTimerRef.current = setTimeout(async () => {
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
       try {
-        const data = await searchService.globalSearch(trimmed);
+        const data = await searchService.globalSearch(trimmed, { signal: controller.signal });
+        if (controller.signal.aborted || seq !== requestSeqRef.current || latestQueryRef.current !== trimmed) {
+          return;
+        }
         if (data.success && data.results) {
           setResults(data.results);
+          setResultsQuery(trimmed);
         }
       } catch (err) {
-        console.warn('Global search query failed:', err);
+        if (err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED' || controller.signal.aborted) {
+          return;
+        }
+        if (seq === requestSeqRef.current && latestQueryRef.current === trimmed) {
+          setResults(EMPTY_RESULTS);
+          setResultsQuery(trimmed);
+          setSearchError('Search failed. Please try again.');
+        }
       } finally {
-        setLoading(false);
+        if (seq === requestSeqRef.current && latestQueryRef.current === trimmed) {
+          setLoading(false);
+        }
       }
     }, 220);
 
     return () => {
-      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+        abortControllerRef.current = null;
+      }
     };
   }, [query]);
+
+  const trimmedQuery = query.trim();
+  const isResultsSynced = resultsQuery === trimmedQuery;
+  const activeResults = isResultsSynced ? results : EMPTY_RESULTS;
 
   // Flattened actionable items for keyboard navigation
   const flatItems = useMemo(() => {
     const list = [];
     matchedPages.forEach(p => list.push({ type: 'page', data: p }));
-    (results.expenses || []).forEach(e => list.push({ type: 'expense', data: e }));
-    (results.funds || []).forEach(f => list.push({ type: 'fund', data: f }));
-    (results.settlements || []).forEach(s => list.push({ type: 'settlement', data: s }));
-    (results.categories || []).forEach(c => list.push({ type: 'category', data: c }));
-    (results.users || []).forEach(u => list.push({ type: 'user', data: u }));
+    (activeResults.expenses || []).forEach(e => list.push({ type: 'expense', data: e }));
+    (activeResults.funds || []).forEach(f => list.push({ type: 'fund', data: f }));
+    (activeResults.settlements || []).forEach(s => list.push({ type: 'settlement', data: s }));
+    (activeResults.categories || []).forEach(c => list.push({ type: 'category', data: c }));
+    (activeResults.users || []).forEach(u => list.push({ type: 'user', data: u }));
     return list;
-  }, [matchedPages, results]);
+  }, [matchedPages, activeResults]);
 
   // Reset selected index when items change
   useEffect(() => {
@@ -298,10 +348,13 @@ export default function GlobalSearch() {
           }}
         ></i>
 
+        <label htmlFor="globalQuickSearch" className="visually-hidden">Quick Search</label>
         <input
           ref={inputRef}
           type="text"
           id="globalQuickSearch"
+          name="globalQuickSearch"
+          aria-label="Quick search transactions, categories, persons, pages"
           className="form-control"
           placeholder="Quick search transactions, categories, persons, pages..."
           value={query}
@@ -339,8 +392,15 @@ export default function GlobalSearch() {
             type="button"
             className="btn btn-sm border-0 position-absolute d-flex align-items-center justify-content-center p-0"
             onClick={() => {
+              if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+              if (abortControllerRef.current) abortControllerRef.current.abort();
+              requestSeqRef.current++;
+              latestQueryRef.current = '';
               setQuery('');
-              setResults({ expenses: [], funds: [], settlements: [], categories: [], users: [] });
+              setResultsQuery('');
+              setSearchError('');
+              setLoading(false);
+              setResults(EMPTY_RESULTS);
               inputRef.current?.focus();
             }}
             style={{
@@ -368,9 +428,7 @@ export default function GlobalSearch() {
             position: 'absolute',
             top: 'calc(100% + 8px)',
             left: 0,
-            width: '100%',
-            minWidth: '380px',
-            maxWidth: '560px',
+            width: 'min(520px, calc(100vw - 32px))',
             maxHeight: '480px',
             overflowY: 'auto',
             background: isDark ? '#1e293b' : '#ffffff',
@@ -391,12 +449,22 @@ export default function GlobalSearch() {
             }}
           >
             <span style={{ color: 'var(--text-muted, #64748b)', fontWeight: 600 }}>
-              Search Results for <strong style={{ color: 'var(--text-main, #0f172a)' }}>"{query}"</strong>
+              {loading || !isResultsSynced ? (
+                <>Searching for <strong style={{ color: 'var(--text-main, #0f172a)' }}>"{trimmedQuery}"</strong>...</>
+              ) : (
+                <>Search Results for <strong style={{ color: 'var(--text-main, #0f172a)' }}>"{resultsQuery}"</strong></>
+              )}
             </span>
             <span className="badge bg-primary-subtle text-primary rounded-pill">
-              {flatItems.length} match{flatItems.length === 1 ? '' : 'es'}
+              {loading || !isResultsSynced ? '...' : `${flatItems.length} match${flatItems.length === 1 ? '' : 'es'}`}
             </span>
           </div>
+
+          {searchError && (
+            <div className="px-3 py-2 text-danger small border-bottom">
+              <i className="fa-solid fa-circle-exclamation me-1"></i> {searchError}
+            </div>
+          )}
 
           <div className="py-2">
             {/* 1. System Navigation Pages */}
@@ -750,7 +818,7 @@ export default function GlobalSearch() {
             )}
 
             {/* Empty State */}
-            {!loading && !hasResults && (
+            {!loading && isResultsSynced && !hasResults && (
               <div className="p-4 text-center">
                 <div
                   className="rounded-circle d-inline-flex align-items-center justify-content-center mb-2"
@@ -759,7 +827,7 @@ export default function GlobalSearch() {
                   <i className="fa-solid fa-magnifying-glass fs-5"></i>
                 </div>
                 <h6 className="fw-semibold mb-1" style={{ color: 'var(--text-main, #0f172a)', fontSize: '0.9rem' }}>
-                  No exact matches found for "{query}"
+                  No exact matches found for "{resultsQuery}"
                 </h6>
                 <p className="small mb-3" style={{ color: 'var(--text-muted, #64748b)' }}>
                   Try searching for a transaction title, person name, category, or amount.

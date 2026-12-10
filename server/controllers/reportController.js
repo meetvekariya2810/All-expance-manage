@@ -5,6 +5,7 @@ const Fund = require('../models/Fund');
 const Settlement = require('../models/Settlement');
 const PDFDocument = require('pdfkit');
 const ExcelJS = require('exceljs');
+const { mergeSearchConditions, buildMemberOwnershipFilter } = require('../utils/filterHelpers');
 
 // Shared filter helper for metrics and exports
 const getFilteredExpenses = async (req) => {
@@ -53,20 +54,10 @@ const getFilteredExpenses = async (req) => {
       { user_name: searchRegex }
     ];
 
-    if (filter.$or) {
-      filter = {
-        $and: [
-          { $or: filter.$or },
-          { $or: searchConditions },
-          ...Object.keys(filter).filter(k => k !== '$or').map(k => ({ [k]: filter[k] }))
-        ]
-      };
-    } else {
-      filter.$or = searchConditions;
-    }
+    filter = mergeSearchConditions(filter, searchConditions);
   }
 
-  return await Expense.find(filter).sort({ expense_date: -1, created_at: -1 }).exec();
+  return await Expense.find(filter).sort({ expense_date: -1, created_at: -1 }).lean().exec();
 };
 
 // Filter helper for Funds
@@ -79,21 +70,8 @@ const getFilteredFunds = async (req) => {
   if (role !== 'admin') {
     filter.$or = [{ user_id: userId }, { user_id: username }];
   } else if (person && person !== 'all') {
-    const targetUser = await User.findOne({
-      $or: [{ _id: person }, { id: person }, { username: person }]
-    });
-    if (targetUser) {
-      filter.$or = [
-        { user_id: targetUser._id },
-        { user_id: targetUser.username },
-        { person_name: { $regex: targetUser.name, $options: 'i' } }
-      ];
-    } else {
-      filter.$or = [
-        { user_id: person },
-        { person_name: { $regex: person, $options: 'i' } }
-      ];
-    }
+    const resolved = await buildMemberOwnershipFilter(User, person);
+    filter = { ...filter, ...resolved.filter };
   }
 
   if (startDate && endDate) {
@@ -117,19 +95,10 @@ const getFilteredFunds = async (req) => {
       { created_by: searchRegex }
     ];
 
-    if (filter.$or) {
-      filter = {
-        $and: [
-          { $or: filter.$or },
-          { $or: searchConditions }
-        ]
-      };
-    } else {
-      filter.$or = searchConditions;
-    }
+    filter = mergeSearchConditions(filter, searchConditions);
   }
 
-  return await Fund.find(filter).sort({ fund_date: -1, created_at: -1 }).exec();
+  return await Fund.find(filter).sort({ fund_date: -1, created_at: -1 }).lean().exec();
 };
 
 // Filter helper for Settlements
@@ -142,21 +111,8 @@ const getFilteredSettlements = async (req) => {
   if (role !== 'admin') {
     filter.$or = [{ user_id: userId }, { user_id: username }];
   } else if (person && person !== 'all') {
-    const targetUser = await User.findOne({
-      $or: [{ _id: person }, { id: person }, { username: person }]
-    });
-    if (targetUser) {
-      filter.$or = [
-        { user_id: targetUser._id },
-        { user_id: targetUser.username },
-        { person_name: { $regex: targetUser.name, $options: 'i' } }
-      ];
-    } else {
-      filter.$or = [
-        { user_id: person },
-        { person_name: { $regex: person, $options: 'i' } }
-      ];
-    }
+    const resolved = await buildMemberOwnershipFilter(User, person);
+    filter = { ...filter, ...resolved.filter };
   }
 
   if (status && status !== 'all') filter.status = status;
@@ -181,19 +137,10 @@ const getFilteredSettlements = async (req) => {
       { created_by: searchRegex }
     ];
 
-    if (filter.$or) {
-      filter = {
-        $and: [
-          { $or: filter.$or },
-          { $or: searchConditions }
-        ]
-      };
-    } else {
-      filter.$or = searchConditions;
-    }
+    filter = mergeSearchConditions(filter, searchConditions);
   }
 
-  return await Settlement.find(filter).sort({ settlement_date: -1, created_at: -1 }).exec();
+  return await Settlement.find(filter).sort({ settlement_date: -1, created_at: -1 }).lean().exec();
 };
 
 const getDateSortTimestamp = (dateStr, timeStr, createdAt) => {
@@ -233,39 +180,40 @@ const getSummaryMetrics = async (req, res) => {
       baseFundFilter.$or = [{ user_id: userId }, { user_id: username }];
       baseSettlementFilter.$or = [{ user_id: userId }, { user_id: username }];
       targetScope = userId;
-    } else if (person && person !== 'all') {
-      const targetUser = await User.findOne({
-        $or: [{ _id: person }, { id: person }, { username: person }]
-      });
+    }
+
+    // 1. Fetch Expenses, Funds, and Settlements concurrently using lean projections (S10)
+    let targetUsername = role !== 'admin' ? username : (person && person !== 'all' ? person : null);
+    if (role === 'admin' && person && person !== 'all') {
+      const { targetUser, filter: scopedFilter } = await buildMemberOwnershipFilter(User, person);
       if (targetUser) {
-        baseExpenseFilter.$or = [{ user_id: targetUser._id }, { user_id: targetUser.username }];
-        baseFundFilter.$or = [
-          { user_id: targetUser._id },
-          { user_id: targetUser.username },
-          { person_name: { $regex: targetUser.name, $options: 'i' } }
-        ];
-        baseSettlementFilter.$or = [
-          { user_id: targetUser._id },
-          { user_id: targetUser.username },
-          { person_name: { $regex: targetUser.name, $options: 'i' } }
-        ];
+        const ownershipFilter = { $or: [{ user_id: targetUser._id }, { user_id: targetUser.username }] };
+        baseExpenseFilter = { ...ownershipFilter };
+        baseFundFilter = { ...ownershipFilter };
+        baseSettlementFilter = { ...ownershipFilter };
         targetScope = targetUser._id;
+        targetUsername = targetUser.username;
       } else {
         baseExpenseFilter.user_id = person;
-        baseFundFilter.$or = [
-          { user_id: person },
-          { person_name: { $regex: person, $options: 'i' } }
-        ];
-        baseSettlementFilter.$or = [
-          { user_id: person },
-          { person_name: { $regex: person, $options: 'i' } }
-        ];
+        baseFundFilter = { ...scopedFilter };
+        baseSettlementFilter = { ...scopedFilter };
         targetScope = person;
       }
     }
 
-    // 1. Fetch Expenses (sort properly so 'Undated' never outranks dated entries)
-    const rawExpenses = await Expense.find(baseExpenseFilter);
+    const [rawExpenses, rawFunds, allSettlements] = await Promise.all([
+      Expense.find(baseExpenseFilter)
+        .select('_id id expense_id title description category amount payment_method vendor receipt notes expense_date expense_time user_id user_name created_by transaction_type created_at')
+        .lean(),
+      Fund.find(baseFundFilter)
+        .select('_id id fund_id person_name amount fund_date notes user_id user_name created_by created_at')
+        .lean(),
+      Settlement.find(baseSettlementFilter)
+        .select('amount settlement_type status settlement_date created_at')
+        .sort({ settlement_date: -1, created_at: -1 })
+        .lean()
+    ]);
+
     const allExpenses = [...rawExpenses].sort((a, b) =>
       compareDatedRecordsDesc(a.expense_date, a.expense_time, a.created_at, b.expense_date, b.expense_time, b.created_at)
     );
@@ -279,8 +227,7 @@ const getSummaryMetrics = async (req, res) => {
     const todayExpenses = allExpenses.filter(e => e.expense_date === todayStr);
     const todaySpending = round2(todayExpenses.reduce((sum, e) => sum + (parseFloat(e.amount) || 0), 0));
 
-    // 2. Fetch Funds (MongoDB Atlas source of truth)
-    const rawFunds = await Fund.find(baseFundFilter);
+    // 2. Funds aggregation
     const allFunds = [...rawFunds].sort((a, b) =>
       compareDatedRecordsDesc(a.fund_date, '10:00', a.created_at, b.fund_date, '10:00', b.created_at)
     );
@@ -297,8 +244,7 @@ const getSummaryMetrics = async (req, res) => {
     const availableBalance = round2(totalFunds - totalSpending);
     const monthlyAvailableBalance = round2(monthlyFunds - monthlySpending);
 
-    // 3. Fetch Settlements (Settle Up)
-    const allSettlements = await Settlement.find(baseSettlementFilter).sort({ settlement_date: -1, created_at: -1 });
+    // 3. Settlements aggregation
     let totalSettlementsPaid = 0;
     let totalSettlementsReceived = 0;
     let pendingSettlementsCount = 0;
@@ -340,11 +286,11 @@ const getSummaryMetrics = async (req, res) => {
       monthlyCategoryBreakdown[cat] = (monthlyCategoryBreakdown[cat] || 0) + (parseFloat(e.amount) || 0);
     });
 
-    // Funds by Person breakdown
+    // Funds by Person breakdown (preserve distinct contributor identities while keeping totals exact)
     const fundsByPerson = {};
     allFunds.forEach(f => {
-      const p = f.person_name || 'Other';
-      fundsByPerson[p] = (fundsByPerson[p] || 0) + (parseFloat(f.amount) || 0);
+      const p = (f.person_name || 'Other').trim() || 'Other';
+      fundsByPerson[p] = round2((fundsByPerson[p] || 0) + (parseFloat(f.amount) || 0));
     });
 
     // Monthly trend for expenses & funds (last 12 months)
@@ -412,13 +358,19 @@ const getSummaryMetrics = async (req, res) => {
       }));
     }
 
-    // Fetch Budget Data
+    // Fetch Budget Data (B08: align budget_amount field & scope lookup)
     let monthlyBudget = 0;
     try {
-      const budgetQuery = targetScope === 'global' ? { user_id: 'global', month: currentMonthStr } : { user_id: targetScope, month: currentMonthStr };
-      const budgetDoc = await Budget.findOne(budgetQuery);
+      const scopeCandidates = targetScope === 'global'
+        ? ['global']
+        : Array.from(new Set([targetScope, targetUsername].filter(Boolean)));
+      let budgetDoc = await Budget.findOne({ user_id: { $in: scopeCandidates }, month: currentMonthStr }).lean();
+      if (!budgetDoc && targetScope !== 'global' && role === 'admin') {
+        budgetDoc = null;
+      }
       if (budgetDoc) {
-        monthlyBudget = parseFloat(budgetDoc.monthly_limit) || 0;
+        const rawLimit = budgetDoc.budget_amount !== undefined ? budgetDoc.budget_amount : budgetDoc.monthly_limit;
+        monthlyBudget = parseFloat(rawLimit) || 0;
       }
     } catch (bErr) {}
 
@@ -428,20 +380,28 @@ const getSummaryMetrics = async (req, res) => {
       ? (monthlySpending > monthlyBudget ? 'Over Budget' : (monthlySpending >= monthlyBudget * 0.9 ? 'Near Limit' : 'Within Budget'))
       : 'Not Set';
 
-    // Interleave Unified Recent Transactions (combining Funds and Expenses)
+    // Interleave Unified Recent Transactions (B09: preserve both canonical and display fields)
     const normalizedExpenses = allExpenses.slice(0, 15).map(e => ({
       _id: e._id || e.id,
       id: e.expense_id || e.id,
+      expense_id: e.expense_id || e.id,
       txn_type: 'expense',
+      transaction_type: e.transaction_type || 'Debit',
       direction: 'out',
       title: e.title,
-      person: e.user_name || 'Member',
+      description: e.description || '',
+      person: e.user_name || e.created_by || 'Member',
+      user_name: e.user_name || 'Member',
+      created_by: e.created_by || e.user_name || 'Member',
       amount: parseFloat(e.amount) || 0,
       date: e.expense_date,
+      expense_date: e.expense_date,
       time: e.expense_time || '12:00',
+      expense_time: e.expense_time || '12:00',
       category: e.category,
       payment_method: e.payment_method,
       vendor: e.vendor || '',
+      receipt: e.receipt || '',
       notes: e.notes || e.description || '',
       created_at: e.created_at
     }));
@@ -449,16 +409,24 @@ const getSummaryMetrics = async (req, res) => {
     const normalizedFunds = allFunds.slice(0, 15).map(f => ({
       _id: f._id || f.id,
       id: f.fund_id || f.id,
+      fund_id: f.fund_id || f.id,
       txn_type: 'fund',
+      transaction_type: 'Credit',
       direction: 'in',
       title: `Fund from ${f.person_name}`,
       person: f.person_name,
+      person_name: f.person_name,
+      user_name: f.user_name || f.created_by || f.person_name || 'Member',
+      created_by: f.created_by || f.user_name || f.person_name || 'Member',
       amount: parseFloat(f.amount) || 0,
       date: f.fund_date,
+      expense_date: f.fund_date,
       time: '10:00',
+      expense_time: '10:00',
       category: 'Fund / Money In',
       payment_method: 'Transfer / Cash',
       vendor: f.person_name,
+      receipt: '',
       notes: f.notes || '',
       created_at: f.created_at
     }));

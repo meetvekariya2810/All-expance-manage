@@ -88,31 +88,44 @@ export function CategoryDoughnutChart({ data = {}, total = null }) {
     cutout: '72%'
   };
 
+  const formattedTotal = formatINR(totalAmount);
+  const totalFontSize =
+    formattedTotal.length > 13
+      ? '0.68rem'
+      : formattedTotal.length > 10
+      ? '0.78rem'
+      : '0.9rem';
+
   return (
     <div className="d-flex align-items-center justify-content-between h-100 flex-wrap gap-2">
-      {/* Donut Chart with Centered Overlay */}
-      <div style={{ position: 'relative', width: '150px', height: '150px', flexShrink: 0, margin: '0 auto' }}>
-        <Doughnut data={chartData} options={options} />
+      {/* Donut Chart with Centered Overlay (B17: single-line fit inside 76% cutout) */}
+      <div style={{ position: 'relative', width: '176px', height: '176px', flexShrink: 0, margin: '0 auto' }}>
+        <Doughnut data={chartData} options={{ ...options, cutout: '76%' }} />
         <div
           style={{
             position: 'absolute',
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
+            inset: '14%',
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'center',
             justifyContent: 'center',
             pointerEvents: 'none',
             textAlign: 'center',
-            lineHeight: 1.15
+            lineHeight: 1.15,
+            padding: '0 4px'
           }}
         >
-          <span style={{ fontSize: '0.95rem', fontWeight: 800, color: 'var(--text-main, #0f172a)' }}>
-            {formatINR(totalAmount)}
+          <span
+            style={{
+              fontSize: totalFontSize,
+              fontWeight: 800,
+              color: 'var(--text-main, #0f172a)',
+              whiteSpace: 'nowrap'
+            }}
+          >
+            {formattedTotal}
           </span>
-          <span style={{ fontSize: '0.68rem', color: '#64748b', fontWeight: 600, marginTop: '2px' }}>
+          <span style={{ fontSize: '0.66rem', color: 'var(--text-muted, #64748b)', fontWeight: 600, marginTop: '2px' }}>
             Total Spent
           </span>
         </div>

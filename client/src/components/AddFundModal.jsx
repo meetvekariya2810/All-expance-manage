@@ -168,7 +168,7 @@ export default function AddFundModal({ isOpen, onClose, onSuccess, initialFund =
           <form onSubmit={handleSubmit}>
             {/* Amount */}
             <div className="mb-3">
-              <label className="form-label fw-semibold" style={{ fontSize: '0.85rem', color: 'var(--text-main, #334155)' }}>
+              <label htmlFor="fundModalAmount" className="form-label fw-semibold" style={{ fontSize: '0.85rem', color: 'var(--text-main, #334155)' }}>
                 Amount (₹) <span className="text-danger">*</span>
               </label>
               <div className="input-group">
@@ -185,6 +185,8 @@ export default function AddFundModal({ isOpen, onClose, onSuccess, initialFund =
                   ₹
                 </span>
                 <input
+                  id="fundModalAmount"
+                  name="amount"
                   type="number"
                   step="0.01"
                   min="0.01"
@@ -208,7 +210,7 @@ export default function AddFundModal({ isOpen, onClose, onSuccess, initialFund =
 
             {/* Person Name */}
             <div className="mb-3">
-              <label className="form-label fw-semibold" style={{ fontSize: '0.85rem', color: 'var(--text-main, #334155)' }}>
+              <label htmlFor="fundModalPerson" className="form-label fw-semibold" style={{ fontSize: '0.85rem', color: 'var(--text-main, #334155)' }}>
                 Person Name <span className="text-danger">*</span>
               </label>
               <div className="input-group">
@@ -223,6 +225,8 @@ export default function AddFundModal({ isOpen, onClose, onSuccess, initialFund =
                   <i className="fa-solid fa-user"></i>
                 </span>
                 <input
+                  id="fundModalPerson"
+                  name="person_name"
                   type="text"
                   className="form-control"
                   placeholder="e.g. Rajesh / Office Cash"
@@ -241,7 +245,7 @@ export default function AddFundModal({ isOpen, onClose, onSuccess, initialFund =
 
             {/* Date */}
             <div className="mb-3">
-              <label className="form-label fw-semibold" style={{ fontSize: '0.85rem', color: 'var(--text-main, #334155)' }}>
+              <label htmlFor="fundModalDate" className="form-label fw-semibold" style={{ fontSize: '0.85rem', color: 'var(--text-main, #334155)' }}>
                 Date <span className="text-danger">*</span>
               </label>
               <div className="input-group">
@@ -256,6 +260,8 @@ export default function AddFundModal({ isOpen, onClose, onSuccess, initialFund =
                   <i className="fa-solid fa-calendar-day"></i>
                 </span>
                 <input
+                  id="fundModalDate"
+                  name="fund_date"
                   type="date"
                   className="form-control"
                   required
@@ -274,10 +280,12 @@ export default function AddFundModal({ isOpen, onClose, onSuccess, initialFund =
 
             {/* Notes */}
             <div className="mb-4">
-              <label className="form-label fw-semibold" style={{ fontSize: '0.85rem', color: 'var(--text-main, #334155)' }}>
+              <label htmlFor="fundModalNotes" className="form-label fw-semibold" style={{ fontSize: '0.85rem', color: 'var(--text-main, #334155)' }}>
                 Notes <span style={{ fontWeight: 'normal', color: 'var(--text-muted, #64748b)' }}>(Optional)</span>
               </label>
               <textarea
+                id="fundModalNotes"
+                name="notes"
                 className="form-control"
                 rows="2"
                 placeholder="Optional details or context..."

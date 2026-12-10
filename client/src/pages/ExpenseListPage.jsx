@@ -17,8 +17,9 @@ export default function ExpenseListPage() {
   const [searchParams, setSearchParams] = useSearchParams();
 
   // Filter states
-  const [search, setSearch] = useState(searchParams.get('search') || '');
-  const [category, setCategory] = useState('all');
+  const [search, setSearch] = useState(() => searchParams.get('search') || '');
+  const [debouncedSearch, setDebouncedSearch] = useState(() => searchParams.get('search') || '');
+  const [category, setCategory] = useState(() => searchParams.get('category') || 'all');
   const [paymentMethod, setPaymentMethod] = useState('all');
   const [person, setPerson] = useState('all');
   const [datePreset, setDatePreset] = useState('all');
@@ -34,9 +35,11 @@ export default function ExpenseListPage() {
   const [expenses, setExpenses] = useState([]);
   const [totalRecords, setTotalRecords] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
-  const [pageSum, setPageSum] = useState(0);
+  const [matchingTotal, setMatchingTotal] = useState(0);
   const [categories, setCategories] = useState([]);
+  const [rentCount, setRentCount] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
   // Selection states for bulk actions
   const [selectedIds, setSelectedIds] = useState([]);
@@ -48,8 +51,9 @@ export default function ExpenseListPage() {
   const [exportDropdownOpen, setExportDropdownOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
 
-  // Debounce search timer ref
+  // Debounce search timer & AbortController refs
   const searchTimeoutRef = useRef(null);
+  const abortRef = useRef(null);
 
   // Calculate preset dates
   const applyPreset = useCallback((preset) => {
@@ -92,29 +96,52 @@ export default function ExpenseListPage() {
     setPage(1);
   }, []);
 
-  // Initialize date preset on mount
+  // Sync URL query parameters (e.g. Quick Search navigation & Back/Forward) (S06)
   useEffect(() => {
-    applyPreset('all');
-  }, [applyPreset]);
+    const urlSearch = searchParams.get('search') || '';
+    const urlCategory = searchParams.get('category') || 'all';
+    setSearch(urlSearch);
+    setDebouncedSearch(urlSearch);
+    setCategory(urlCategory);
+    setPage(1);
+  }, [searchParams]);
 
-  // Load available categories
+  // Load available categories & live rent count
   useEffect(() => {
-    const fetchCategories = async () => {
+    const controller = new AbortController();
+    const fetchInit = async () => {
       try {
-        const res = await categoryService.getCategories();
-        if (res.success && res.categories) {
-          setCategories(res.categories);
+        const [catRes, rentRes] = await Promise.all([
+          categoryService.getCategories(),
+          expenseService.getRentHistory({}, { signal: controller.signal }).catch(() => null)
+        ]);
+        if (controller.signal.aborted) return;
+        if (catRes.success && catRes.categories) {
+          setCategories(catRes.categories);
+        }
+        if (rentRes && rentRes.success) {
+          setRentCount(rentRes.totalCount ?? (rentRes.rents ? rentRes.rents.length : 0));
         }
       } catch (err) {
-        console.warn('Failed to load categories:', err);
+        if (err?.name !== 'CanceledError' && err?.code !== 'ERR_CANCELED') {
+          console.warn('Failed to load categories:', err);
+        }
       }
     };
-    fetchCategories();
+    fetchInit();
+    return () => controller.abort();
   }, []);
 
   // Fetch expense list
   const fetchExpenses = useCallback(async () => {
+    if (abortRef.current) {
+      abortRef.current.abort();
+    }
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     setLoading(true);
+    setError('');
     try {
       const sortMap = {
         date_desc: { sortBy: 'expense_date', sortOrder: 'desc' },
@@ -131,7 +158,7 @@ export default function ExpenseListPage() {
         limit,
         sortBy,
         sortOrder,
-        search: search.trim() || undefined,
+        search: debouncedSearch.trim() || undefined,
         category: category !== 'all' ? category : undefined,
         payment_method: paymentMethod !== 'all' ? paymentMethod : undefined,
         person: isAdmin && person !== 'all' ? person : undefined,
@@ -141,42 +168,63 @@ export default function ExpenseListPage() {
         maxAmount: maxAmount || undefined
       };
 
-      const res = await expenseService.getExpenses(params);
+      const res = await expenseService.getExpenses(params, { signal: controller.signal });
+      if (controller.signal.aborted) return;
       if (res.success) {
         setExpenses(res.expenses || []);
         setTotalRecords(res.total || 0);
         setTotalPages(res.totalPages || 1);
-        setPageSum(res.sum !== undefined ? res.sum : (res.expenses || []).reduce((acc, exp) => acc + (parseFloat(exp.amount) || 0), 0));
+        setMatchingTotal(res.sum || 0);
+      } else {
+        setError(res.message || 'Failed to load expense records.');
       }
     } catch (err) {
+      if (err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED' || controller.signal.aborted) {
+        return;
+      }
+      const msg = err?.response?.data?.message || err?.message || 'Error loading expense data.';
       console.error('Error fetching expenses:', err);
-      showToast('Error loading expense data.', 'error');
+      setError(msg);
+      showToast(msg, 'error');
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) {
+        setLoading(false);
+      }
     }
-  }, [page, limit, sortValue, search, category, paymentMethod, person, startDate, endDate, minAmount, maxAmount, isAdmin, showToast]);
+  }, [page, limit, sortValue, debouncedSearch, category, paymentMethod, person, startDate, endDate, minAmount, maxAmount, isAdmin, showToast]);
 
   useEffect(() => {
     fetchExpenses();
 
     const handleRefresh = () => fetchExpenses();
     window.addEventListener('app:refresh', handleRefresh);
-    return () => window.removeEventListener('app:refresh', handleRefresh);
+    return () => {
+      if (abortRef.current) abortRef.current.abort();
+      window.removeEventListener('app:refresh', handleRefresh);
+    };
   }, [fetchExpenses]);
 
-  // Debounced search input handler
-  const handleSearchChange = (e) => {
-    const val = e.target.value;
+  // Debounced search input handler (B02: accepts string directly & resets page to 1)
+  const handleSearchChange = (val) => {
     setSearch(val);
     if (searchTimeoutRef.current) clearTimeout(searchTimeoutRef.current);
     searchTimeoutRef.current = setTimeout(() => {
+      setDebouncedSearch(val);
       setPage(1);
-    }, 350);
+    }, 300);
   };
+
+  useEffect(() => {
+    return () => {
+      if (searchTimeoutRef.current) clearTimeout(searchTimeoutRef.current);
+    };
+  }, []);
 
   // Reset all filters
   const handleResetFilters = () => {
+    if (searchTimeoutRef.current) clearTimeout(searchTimeoutRef.current);
     setSearch('');
+    setDebouncedSearch('');
     setCategory('all');
     setPaymentMethod('all');
     setPerson('all');
@@ -185,6 +233,9 @@ export default function ExpenseListPage() {
     setSortValue('date_desc');
     applyPreset('all');
     setSelectedIds([]);
+    if (searchParams.toString()) {
+      setSearchParams({});
+    }
   };
 
   // Bulk selection toggles
@@ -300,19 +351,33 @@ export default function ExpenseListPage() {
         </div>
         <div className="d-flex gap-2 align-items-center flex-wrap">
           {selectedIds.length > 0 && (
-            <button className="btn btn-danger-custom" onClick={handleBulkDelete}>
-              <i className="fa-solid fa-trash me-1"></i> Bulk Delete ({selectedIds.length})
+            <button
+              type="button"
+              className="btn btn-danger-custom"
+              onClick={handleBulkDelete}
+              disabled={deletingId !== null}
+            >
+              <i className="fa-solid fa-trash me-1"></i>
+              {deletingId === 'bulk' ? 'Deleting...' : `Bulk Delete (${selectedIds.length})`}
             </button>
           )}
-          <button className="btn btn-outline-danger" onClick={handleEraseAll}>
-            <i className="fa-solid fa-broom me-1"></i> Erase All
+          <button
+            type="button"
+            className="btn btn-outline-danger"
+            onClick={handleEraseAll}
+            disabled={deletingId !== null}
+          >
+            <i className="fa-solid fa-broom me-1"></i>
+            {deletingId === 'erase' ? 'Erasing...' : 'Erase All'}
           </button>
           <button
+            type="button"
             className="btn btn-outline-warning"
             onClick={() => navigate('/rent-history')}
             title="View All Rent History & Ledger"
           >
-            <i className="fa-solid fa-house-chimney-user me-1"></i> Rent History (58)
+            <i className="fa-solid fa-house-chimney-user me-1"></i>
+            {rentCount !== null ? `Rent History (${rentCount})` : 'Rent History'}
           </button>
           <button
             className="btn btn-outline-success"
@@ -336,19 +401,41 @@ export default function ExpenseListPage() {
               <span className="input-group-text bg-transparent border-end-0">
                 <i className="fa-solid fa-magnifying-glass text-muted"></i>
               </span>
+              <label htmlFor="expenseSearchInput" className="visually-hidden">Search Expenses</label>
               <input
+                id="expenseSearchInput"
+                name="expenseSearch"
                 type="text"
                 className="form-control border-start-0 ps-0"
                 placeholder="Search ID, title, vendor..."
                 value={search}
                 onChange={(e) => handleSearchChange(e.target.value)}
               />
+              {search && (
+                <button
+                  type="button"
+                  className="btn btn-outline-secondary"
+                  aria-label="Clear expense search"
+                  onClick={() => {
+                    if (searchTimeoutRef.current) clearTimeout(searchTimeoutRef.current);
+                    setSearch('');
+                    setDebouncedSearch('');
+                    setPage(1);
+                  }}
+                >
+                  <i className="fa-solid fa-xmark"></i>
+                </button>
+              )}
             </div>
           </div>
 
           {/* Category filter */}
           <div className="col-6 col-md-2">
+            <label htmlFor="expenseCategoryFilter" className="visually-hidden">Filter by Category</label>
             <select
+              id="expenseCategoryFilter"
+              name="category"
+              aria-label="Filter by Category"
               className="form-select"
               value={category}
               onChange={(e) => { setCategory(e.target.value); setPage(1); }}
@@ -364,7 +451,11 @@ export default function ExpenseListPage() {
 
           {/* Payment filter */}
           <div className="col-6 col-md-2">
+            <label htmlFor="expensePaymentFilter" className="visually-hidden">Filter by Payment Method</label>
             <select
+              id="expensePaymentFilter"
+              name="paymentMethod"
+              aria-label="Filter by Payment Method"
               className="form-select"
               value={paymentMethod}
               onChange={(e) => { setPaymentMethod(e.target.value); setPage(1); }}
@@ -379,7 +470,11 @@ export default function ExpenseListPage() {
           {/* Person filter (admin-only) */}
           {isAdmin && (
             <div className="col-6 col-md-2">
+              <label htmlFor="expenseMemberFilter" className="visually-hidden">Filter by Member</label>
               <select
+                id="expenseMemberFilter"
+                name="person"
+                aria-label="Filter by Member"
                 className="form-select"
                 value={person}
                 onChange={(e) => { setPerson(e.target.value); setPage(1); }}
@@ -394,7 +489,11 @@ export default function ExpenseListPage() {
 
           {/* Date Preset */}
           <div className="col-6 col-md-3">
+            <label htmlFor="expenseDatePreset" className="visually-hidden">Date Preset</label>
             <select
+              id="expenseDatePreset"
+              name="datePreset"
+              aria-label="Date Preset"
               className="form-select"
               value={datePreset}
               onChange={(e) => applyPreset(e.target.value)}
@@ -407,19 +506,27 @@ export default function ExpenseListPage() {
 
           {/* Custom Date Range */}
           <div className="col-6 col-md-2">
+            <label htmlFor="expenseStartDate" className="visually-hidden">Start Date</label>
             <input
+              id="expenseStartDate"
+              name="startDate"
               type="date"
               className="form-control"
               title="Start Date"
+              aria-label="Start Date"
               value={startDate}
               onChange={(e) => { setStartDate(e.target.value); setDatePreset('custom'); setPage(1); }}
             />
           </div>
           <div className="col-6 col-md-2">
+            <label htmlFor="expenseEndDate" className="visually-hidden">End Date</label>
             <input
+              id="expenseEndDate"
+              name="endDate"
               type="date"
               className="form-control"
               title="End Date"
+              aria-label="End Date"
               value={endDate}
               onChange={(e) => { setEndDate(e.target.value); setDatePreset('custom'); setPage(1); }}
             />
@@ -427,7 +534,11 @@ export default function ExpenseListPage() {
 
           {/* Sort By Dropdown */}
           <div className="col-6 col-md-2">
+            <label htmlFor="expenseSortBy" className="visually-hidden">Sort By</label>
             <select
+              id="expenseSortBy"
+              name="sortValue"
+              aria-label="Sort Expenses"
               className="form-select"
               value={sortValue}
               onChange={(e) => { setSortValue(e.target.value); setPage(1); }}
@@ -499,14 +610,38 @@ export default function ExpenseListPage() {
         </div>
       </div>
 
-      {/* Status Bar */}
+      {/* Error Alert with Retry (B01) */}
+      {error && (
+        <div className="alert alert-danger glass-card d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3" role="alert">
+          <div className="d-flex align-items-center gap-2">
+            <i className="fa-solid fa-triangle-exclamation fs-5"></i>
+            <span><strong>Error loading expenses: </strong>{error}</span>
+          </div>
+          <button type="button" className="btn btn-sm btn-danger" onClick={fetchExpenses}>
+            <i className="fa-solid fa-rotate-right me-1"></i> Retry
+          </button>
+        </div>
+      )}
+
+      {/* Status Bar (B07: Page Total sums visible rows; Matching Total shows all matching rows) */}
       <div className="d-flex align-items-center justify-content-between mb-3 px-1 text-muted small flex-wrap gap-2">
         <span className="fw-semibold">
-          {loading ? 'Loading records...' : `Showing ${expenses.length} of ${totalRecords} matching records`}
+          {loading
+            ? 'Loading records...'
+            : error
+            ? 'Unable to display records.'
+            : `Showing ${expenses.length} of ${totalRecords} matching records`}
         </span>
-        <span className="fw-bold text-primary">
-          Page Total: {formatINR(pageSum)}
-        </span>
+        {!loading && !error && (
+          <div className="d-flex align-items-center gap-3 flex-wrap">
+            <span className="fw-bold text-primary">
+              Page Total: {formatINR(expenses.reduce((acc, exp) => acc + (parseFloat(exp.amount) || 0), 0))}
+            </span>
+            <span className="fw-semibold text-muted">
+              Total of Matching Expenses: {formatINR(matchingTotal)}
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Expense Table Container */}
@@ -543,6 +678,15 @@ export default function ExpenseListPage() {
                     Retrieving records...
                   </td>
                 </tr>
+              ) : error ? (
+                <tr>
+                  <td colSpan="10" className="text-center py-5">
+                    <p className="text-danger fw-semibold mb-2">{error}</p>
+                    <button type="button" className="btn btn-sm btn-primary-custom" onClick={fetchExpenses}>
+                      <i className="fa-solid fa-rotate-right me-1"></i> Retry Loading Expenses
+                    </button>
+                  </td>
+                </tr>
               ) : expenses.length > 0 ? (
                 expenses.map((item) => {
                   const expId = item.id || item._id;
@@ -553,6 +697,7 @@ export default function ExpenseListPage() {
                         <input
                           type="checkbox"
                           className="form-check-input"
+                          aria-label={`Select expense ${item.title || expId}`}
                           checked={isChecked}
                           onChange={() => toggleSelectOne(expId)}
                         />

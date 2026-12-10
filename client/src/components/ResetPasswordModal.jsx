@@ -64,9 +64,12 @@ export default function ResetPasswordModal({
               </p>
 
               <div className="mb-3">
-                <label className="form-label fw-semibold">New Password *</label>
+                <label htmlFor="resetNewPasswordInput" className="form-label fw-semibold">New Password *</label>
                 <input
+                  id="resetNewPasswordInput"
+                  name="newPassword"
                   type="password"
+                  autoComplete="new-password"
                   className="form-control"
                   placeholder="Minimum 4 characters"
                   value={newPassword}

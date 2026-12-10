@@ -1,8 +1,8 @@
 import api from './api';
 
 export const fundService = {
-  async getFunds(params = {}) {
-    const res = await api.get('/funds', { params });
+  async getFunds(params = {}, options = {}) {
+    const res = await api.get('/funds', { params, signal: options.signal });
     return res.data;
   },
 

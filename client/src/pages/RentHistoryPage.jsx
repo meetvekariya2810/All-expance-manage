@@ -1,9 +1,9 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { expenseService } from '../services/expenseService';
 import { fundService } from '../services/fundService';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { formatINR, formatDate } from '../utils/constants';
+import { formatINR, formatDate, escapeCsvField } from '../utils/constants';
 import RentEntryModal from '../components/RentEntryModal';
 
 export default function RentHistoryPage() {
@@ -12,7 +12,9 @@ export default function RentHistoryPage() {
 
   const [rents, setRents] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [syncing, setSyncing] = useState(false);
+  const [deletingId, setDeletingId] = useState(null);
   const [totalAmount, setTotalAmount] = useState(0);
   const [totalCount, setTotalCount] = useState(0);
   const [breakdown, setBreakdown] = useState({
@@ -34,45 +36,69 @@ export default function RentHistoryPage() {
   // Modals
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingRent, setEditingRent] = useState(null);
+  const abortRef = useRef(null);
+
+  const buildFilterParams = useCallback(() => {
+    const params = {};
+    if (searchTerm.trim()) params.search = searchTerm.trim();
+    if (rentTypeFilter !== 'all') params.rent_type = rentTypeFilter;
+    if (startDate) params.startDate = startDate;
+    if (endDate) params.endDate = endDate;
+    if (isAdmin && personFilter !== 'all') params.person = personFilter;
+    return params;
+  }, [searchTerm, rentTypeFilter, startDate, endDate, personFilter, isAdmin]);
 
   const fetchRentHistory = useCallback(async () => {
-    setLoading(true);
-    try {
-      const params = {};
-      if (searchTerm.trim()) params.search = searchTerm.trim();
-      if (rentTypeFilter !== 'all') params.rent_type = rentTypeFilter;
-      if (startDate) params.startDate = startDate;
-      if (endDate) params.endDate = endDate;
-      if (isAdmin && personFilter !== 'all') params.person = personFilter;
+    if (abortRef.current) abortRef.current.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
 
-      const data = await expenseService.getRentHistory(params);
+    setLoading(true);
+    setError('');
+    try {
+      const params = buildFilterParams();
+      const data = await expenseService.getRentHistory(params, { signal: controller.signal });
+      if (controller.signal.aborted) return;
       if (data.success) {
         setRents(data.rents || []);
         setTotalAmount(data.totalAmount || 0);
         setTotalCount(data.totalCount || 0);
         if (data.breakdown) setBreakdown(data.breakdown);
+      } else {
+        setError(data.message || 'Failed to load rent history.');
       }
     } catch (err) {
+      if (err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED' || controller.signal.aborted) {
+        return;
+      }
+      const msg = err?.response?.data?.message || err?.message || 'Failed to load rent history.';
       console.error('Error fetching rent history:', err);
-      showToast('Failed to load rent history.', 'error');
+      setError(msg);
+      showToast(msg, 'error');
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) {
+        setLoading(false);
+      }
     }
-  }, [searchTerm, rentTypeFilter, startDate, endDate, personFilter, isAdmin, showToast]);
+  }, [buildFilterParams, showToast]);
 
   useEffect(() => {
     fetchRentHistory();
 
     const handleRefresh = () => fetchRentHistory();
     window.addEventListener('app:refresh', handleRefresh);
-    return () => window.removeEventListener('app:refresh', handleRefresh);
+    return () => {
+      if (abortRef.current) abortRef.current.abort();
+      window.removeEventListener('app:refresh', handleRefresh);
+    };
   }, [fetchRentHistory]);
 
   const handleSyncAll = async () => {
+    if (syncing) return;
     setSyncing(true);
     try {
       const res = await expenseService.generateHarshRent();
-      showToast(res.message || 'Verified all Harsh rent credit entries in Funds / Money In.', 'success');
+      showToast(res.message || 'Verified all rent credit entries in Funds / Money In.', 'success');
       window.dispatchEvent(new Event('app:refresh'));
       await fetchRentHistory();
     } catch (err) {
@@ -84,9 +110,11 @@ export default function RentHistoryPage() {
 
   const handleDeleteRent = async (rent) => {
     const id = rent._id || rent.id || rent.fund_id;
+    if (deletingId) return;
     const confirmMsg = `Delete Rent Credit "${rent.fund_id || rent.expense_id}"?\n\nParty: ${rent.person_name || rent.title}\nAmount: +₹${(parseFloat(rent.amount) || 0).toLocaleString('en-IN')}\nDate: ${rent.fund_date || rent.expense_date}\n\nThis removes the entry from Funds / Money In. Click OK to confirm.`;
     if (!window.confirm(confirmMsg)) return;
 
+    setDeletingId(id);
     try {
       const res = await fundService.deleteFund(id);
       showToast(res?.message || 'Rent fund entry deleted.', 'success');
@@ -94,6 +122,8 @@ export default function RentHistoryPage() {
       await fetchRentHistory();
     } catch (err) {
       showToast(err.response?.data?.message || 'Failed to delete rent entry.', 'error');
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -104,32 +134,34 @@ export default function RentHistoryPage() {
     }
     const headers = ['Entry ID', 'Date', 'Rent Type', 'Title', 'Vendor / Landlord', 'Amount (INR)', 'Payment Method', 'Notes'];
     const rows = rents.map(r => [
-      `"${r.expense_id || ''}"`,
-      `"${r.expense_date || ''}"`,
-      `"${r.rent_type || ''}"`,
-      `"${r.title || ''}"`,
-      `"${r.vendor || ''}"`,
-      r.amount || 0,
-      `"${r.payment_method || ''}"`,
-      `"${(r.notes || '').replace(/"/g, '""')}"`
+      escapeCsvField(r.expense_id || ''),
+      escapeCsvField(r.expense_date || ''),
+      escapeCsvField(r.rent_type || ''),
+      escapeCsvField(r.title || ''),
+      escapeCsvField(r.vendor || ''),
+      (parseFloat(r.amount) || 0).toFixed(2),
+      escapeCsvField(r.payment_method || ''),
+      escapeCsvField(r.notes || '')
     ]);
 
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
-    const encodedUri = encodeURI(csvContent);
+    const csvBody = '\uFEFF' + [headers.join(','), ...rows.map(e => e.join(','))].join('\r\n');
+    const blob = new Blob([csvBody], { type: 'text/csv;charset=utf-8;' });
+    const url = window.URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
+    link.href = url;
     link.setAttribute('download', `Harsh_Rent_History_${new Date().toISOString().slice(0, 10)}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    window.URL.revokeObjectURL(url);
     showToast('Rent history exported to CSV.', 'success');
   };
 
   const handleExportExcel = async () => {
     try {
       showToast('Generating Master Rent Excel Workbook...', 'info');
-      await expenseService.exportRentExcel();
-      showToast('Harsh Rent History Excel workbook downloaded successfully!', 'success');
+      await expenseService.exportRentExcel(buildFilterParams());
+      showToast('Rent History Excel workbook downloaded successfully!', 'success');
     } catch (err) {
       showToast('Failed to download Excel file: ' + err.message, 'error');
     }
@@ -171,20 +203,22 @@ export default function RentHistoryPage() {
           </button>
 
           <button
+            type="button"
             className="btn btn-outline-info d-flex align-items-center gap-2 px-3 py-2 rounded-3"
             onClick={handleSyncAll}
             disabled={syncing}
-            title="Re-sync all 58 historical rent records from Harsh CSV dataset"
+            title="Verify historical rent records in Funds / Money In"
           >
             {syncing ? (
               <span className="spinner-border spinner-border-sm" role="status" />
             ) : (
               <i className="fa-solid fa-arrows-rotate"></i>
             )}
-            <span>{syncing ? 'Syncing...' : 'Sync All 58 Entries'}</span>
+            <span>{syncing ? 'Syncing...' : 'Sync Rent Entries'}</span>
           </button>
 
           <button
+            type="button"
             className="btn btn-outline-success d-flex align-items-center gap-2 px-3 py-2 rounded-3 shadow-sm"
             onClick={handleExportExcel}
             title="Download multi-sheet Excel workbook with summary, stream breakdowns, and audit ledger"
@@ -194,92 +228,108 @@ export default function RentHistoryPage() {
           </button>
 
           <button
-            className="btn btn-outline-light d-flex align-items-center gap-2 px-3 py-2 rounded-3"
+            type="button"
+            className="btn btn-secondary-custom d-flex align-items-center gap-2 px-3 py-2 rounded-3"
             onClick={exportRentCSV}
           >
-            <i className="fa-solid fa-file-csv text-success"></i>
+            <i className="fa-solid fa-file-csv text-primary"></i>
             <span>Export CSV</span>
           </button>
         </div>
       </div>
 
-      {/* KPI Cards Grid */}
+      {/* Error Alert with Retry */}
+      {error && (
+        <div className="alert alert-danger glass-card d-flex align-items-center justify-content-between flex-wrap gap-2 mb-4" role="alert">
+          <div className="d-flex align-items-center gap-2">
+            <i className="fa-solid fa-triangle-exclamation fs-5"></i>
+            <span><strong>Error loading rent history: </strong>{error}</span>
+          </div>
+          <button type="button" className="btn btn-sm btn-danger" onClick={fetchRentHistory}>
+            <i className="fa-solid fa-rotate-right me-1"></i> Retry
+          </button>
+        </div>
+      )}
+
+      {/* KPI Cards Grid (Even responsive layout without flex-row .stat-card clipping) */}
       <div className="row g-3 mb-4">
         {/* Total Rent Received */}
-        <div className="col-12 col-sm-6 col-xl">
-          <div className="glass-card stat-card p-3 rounded-4 h-100" style={{ borderLeft: '4px solid #10b981' }}>
+        <div className="col-12 col-sm-6 col-lg-4">
+          <div className="glass-card p-3 rounded-4 h-100" style={{ borderLeft: '4px solid #10b981' }}>
             <div className="d-flex align-items-center justify-content-between mb-2">
               <span className="text-muted small fw-semibold text-uppercase">Total Rent Received</span>
               <div className="stat-icon primary p-2 rounded-3">
                 <i className="fa-solid fa-house-chimney-user text-success fs-5"></i>
               </div>
             </div>
-            <h4 className="fw-bold mb-1 text-success">+{formatINR(totalAmount)}</h4>
-            <div className="small text-muted d-flex align-items-center gap-1">
-              <span className="badge bg-success-subtle text-success fw-bold">{totalCount} credits</span>
+            <h4 className="fw-bold mb-1 text-success">
+              {loading && !rents.length ? '...' : `+${formatINR(totalAmount)}`}
+            </h4>
+            <div className="small text-muted d-flex align-items-center gap-1 flex-wrap">
+              <span className="badge bg-success-subtle text-success fw-bold">{loading && !rents.length ? '...' : `${totalCount} credits`}</span>
               <span>in Funds / Money In</span>
             </div>
           </div>
         </div>
 
         {/* Sangram Transport Rent */}
-        <div className="col-12 col-sm-6 col-xl">
-          <div className="glass-card stat-card p-3 rounded-4 h-100" style={{ borderLeft: '4px solid #0284c7' }}>
+        <div className="col-12 col-sm-6 col-lg-4">
+          <div className="glass-card p-3 rounded-4 h-100" style={{ borderLeft: '4px solid #0284c7' }}>
             <div className="d-flex align-items-center justify-content-between mb-2">
               <span className="text-muted small fw-semibold text-uppercase">Sangram Transport</span>
               <div className="stat-icon p-2 rounded-3" style={{ background: 'rgba(2, 132, 199, 0.15)' }}>
                 <i className="fa-solid fa-truck text-info fs-5"></i>
               </div>
             </div>
-            <h4 className="fw-bold mb-1 text-info">{formatINR(breakdown.sangram?.total || 0)}</h4>
-            <div className="small text-muted">
+            <h4 className="fw-bold mb-1 text-info">{loading && !rents.length ? '...' : formatINR(breakdown.sangram?.total || 0)}</h4>
+            <div className="small text-muted d-flex align-items-center gap-1 flex-wrap">
               <span className="badge bg-info-subtle text-info fw-bold">{breakdown.sangram?.count || 0} entries</span>
-              <span className="ms-1">Transport Rent</span>
+              <span>Transport Rent</span>
             </div>
           </div>
         </div>
 
         {/* Aditya Trans Solutions */}
-        <div className="col-12 col-sm-6 col-xl">
-          <div className="glass-card stat-card p-3 rounded-4 h-100" style={{ borderLeft: '4px solid #06b6d4' }}>
+        <div className="col-12 col-sm-6 col-lg-4">
+          <div className="glass-card p-3 rounded-4 h-100" style={{ borderLeft: '4px solid #06b6d4' }}>
             <div className="d-flex align-items-center justify-content-between mb-2">
               <span className="text-muted small fw-semibold text-uppercase">Aditya Trans</span>
               <div className="stat-icon p-2 rounded-3" style={{ background: 'rgba(6, 182, 212, 0.15)' }}>
                 <i className="fa-solid fa-building text-cyan fs-5" style={{ color: '#06b6d4' }}></i>
               </div>
             </div>
-            <h4 className="fw-bold mb-1" style={{ color: '#06b6d4' }}>{formatINR(breakdown.aditya?.total || 0)}</h4>
-            <div className="small text-muted">
+            <h4 className="fw-bold mb-1" style={{ color: '#06b6d4' }}>{loading && !rents.length ? '...' : formatINR(breakdown.aditya?.total || 0)}</h4>
+            <div className="small text-muted d-flex align-items-center gap-1 flex-wrap">
               <span className="badge bg-cyan-subtle fw-bold" style={{ color: '#06b6d4', background: 'rgba(6, 182, 212, 0.2)' }}>
                 {breakdown.aditya?.count || 0} entries
               </span>
-              <span className="ms-1">Office Rent</span>
+              <span>Office Rent</span>
             </div>
           </div>
         </div>
 
         {/* Office Rent (General) */}
-        <div className="col-12 col-sm-6 col-xl">
-          <div className="glass-card stat-card p-3 rounded-4 h-100" style={{ borderLeft: '4px solid #8b5cf6' }}>
+        <div className="col-12 col-sm-6 col-lg-6">
+          <div className="glass-card p-3 rounded-4 h-100" style={{ borderLeft: '4px solid #8b5cf6' }}>
             <div className="d-flex align-items-center justify-content-between mb-2">
               <span className="text-muted small fw-semibold text-uppercase">Office Rent</span>
               <div className="stat-icon p-2 rounded-3" style={{ background: 'rgba(139, 92, 246, 0.15)' }}>
                 <i className="fa-solid fa-briefcase text-purple fs-5" style={{ color: '#a78bfa' }}></i>
               </div>
             </div>
-            <h4 className="fw-bold mb-1" style={{ color: '#a78bfa' }}>{formatINR(breakdown.office?.total || 0)}</h4>
-            <div className="small text-muted">
+            <h4 className="fw-bold mb-1" style={{ color: '#a78bfa' }}>{loading && !rents.length ? '...' : formatINR(breakdown.office?.total || 0)}</h4>
+            <div className="small text-muted d-flex align-items-center gap-1 flex-wrap">
               <span className="badge fw-bold" style={{ color: '#a78bfa', background: 'rgba(139, 92, 246, 0.2)' }}>
                 {breakdown.office?.count || 0} entries
               </span>
-              <span className="ms-1">Reimbursements</span>
+              <span>Reimbursements</span>
             </div>
           </div>
         </div>
 
         {/* Jigneshbhai & Lakkad */}
-        <div className="col-12 col-sm-6 col-xl">
-          <div className="glass-card stat-card p-3 rounded-4 h-100" style={{ borderLeft: '4px solid #f59e0b' }}>
+        <div className="col-12 col-sm-12 col-lg-6">
+          <div className="glass-card p-3 rounded-4 h-100" style={{ borderLeft: '4px solid #f59e0b' }}>
             <div className="d-flex align-items-center justify-content-between mb-2">
               <span className="text-muted small fw-semibold text-uppercase">Jignesh & Lakkad</span>
               <div className="stat-icon p-2 rounded-3" style={{ background: 'rgba(245, 158, 11, 0.15)' }}>
@@ -287,7 +337,7 @@ export default function RentHistoryPage() {
               </div>
             </div>
             <h4 className="fw-bold mb-1 text-warning">
-              {formatINR((breakdown.jignesh?.total || 0) + (breakdown.lakkad?.total || 0))}
+              {loading && !rents.length ? '...' : formatINR((breakdown.jignesh?.total || 0) + (breakdown.lakkad?.total || 0))}
             </h4>
             <div className="small text-muted">
               <span className="badge bg-warning-subtle text-warning fw-bold">
@@ -299,12 +349,12 @@ export default function RentHistoryPage() {
         </div>
       </div>
 
-      {/* Filter & Search Bar */}
+      {/* Filter & Search Bar (Wrapped cleanly across rows) */}
       <div className="glass-card p-3 rounded-4 mb-4">
         <div className="row g-2 align-items-center">
           {/* Quick Rent Type Filter Tabs */}
-          <div className="col-12 col-lg-5">
-            <div className="d-flex gap-1 overflow-auto pb-1" style={{ scrollbarWidth: 'none' }}>
+          <div className="col-12">
+            <div className="d-flex gap-2 flex-wrap">
               {[
                 { label: 'All Rent', value: 'all', count: totalCount },
                 { label: 'Sangram', value: 'sangram', count: breakdown.sangram?.count || 0 },
@@ -327,12 +377,15 @@ export default function RentHistoryPage() {
           </div>
 
           {/* Search box */}
-          <div className="col-12 col-sm-6 col-lg-3">
+          <div className="col-12 col-md-4">
             <div className="input-group input-group-sm">
               <span className="input-group-text bg-transparent border-end-0">
                 <i className="fa-solid fa-magnifying-glass text-muted"></i>
               </span>
+              <label htmlFor="rentSearchInput" className="visually-hidden">Search rent records</label>
               <input
+                id="rentSearchInput"
+                name="rentSearch"
                 type="text"
                 className="form-control border-start-0"
                 placeholder="Search landlord, notes, ID..."
@@ -342,25 +395,53 @@ export default function RentHistoryPage() {
             </div>
           </div>
 
+          {/* Admin Member Scope Selector (S07) */}
+          {isAdmin && (
+            <div className="col-12 col-sm-4 col-md-3">
+              <label htmlFor="rentMemberFilter" className="visually-hidden">Filter Rent by Member</label>
+              <select
+                id="rentMemberFilter"
+                name="rentPersonFilter"
+                aria-label="Filter Rent by Member"
+                className="form-select form-select-sm"
+                value={personFilter}
+                onChange={(e) => setPersonFilter(e.target.value)}
+              >
+                <option value="all">All Members</option>
+                <option value="harsh">Harsh</option>
+                <option value="meet">Meet</option>
+                <option value="bhavik">Bhavik Bhai</option>
+              </select>
+            </div>
+          )}
+
           {/* Date Range From */}
-          <div className="col-6 col-sm-3 col-lg-2">
+          <div className="col-6 col-sm-4 col-md-2">
+            <label htmlFor="rentStartDate" className="visually-hidden">Rent Start Date</label>
             <input
+              id="rentStartDate"
+              name="rentStartDate"
               type="date"
               className="form-control form-control-sm"
               value={startDate}
               onChange={(e) => setStartDate(e.target.value)}
-              placeholder="From Date"
+              aria-label="Rent Start Date"
+              title="From Date"
             />
           </div>
 
           {/* Date Range To */}
-          <div className="col-6 col-sm-3 col-lg-2">
+          <div className="col-6 col-sm-4 col-md-2">
+            <label htmlFor="rentEndDate" className="visually-hidden">Rent End Date</label>
             <input
+              id="rentEndDate"
+              name="rentEndDate"
               type="date"
               className="form-control form-control-sm"
               value={endDate}
               onChange={(e) => setEndDate(e.target.value)}
-              placeholder="To Date"
+              aria-label="Rent End Date"
+              title="To Date"
             />
           </div>
         </div>
@@ -390,20 +471,30 @@ export default function RentHistoryPage() {
                     <span>Loading rent history records...</span>
                   </td>
                 </tr>
+              ) : error ? (
+                <tr>
+                  <td colSpan="8" className="text-center py-5">
+                    <p className="text-danger fw-semibold mb-2">{error}</p>
+                    <button type="button" className="btn btn-sm btn-primary" onClick={fetchRentHistory}>
+                      <i className="fa-solid fa-rotate-right me-1"></i> Retry Loading Rent History
+                    </button>
+                  </td>
+                </tr>
               ) : rents.length === 0 ? (
                 <tr>
                   <td colSpan="8" className="text-center py-5">
                     <div className="text-muted mb-3">
                       <i className="fa-solid fa-house-chimney-crack fs-1 opacity-50 mb-2"></i>
                       <p className="mb-1 fw-semibold">No rent records found</p>
-                      <small>Try clearing your filters or click "Sync All 58 Entries" to import historical rent data.</small>
+                      <small>Try clearing your filters or click "Sync Rent Entries" to verify historical rent data.</small>
                     </div>
                     <button
+                      type="button"
                       className="btn btn-sm btn-primary rounded-3"
                       onClick={handleSyncAll}
                       disabled={syncing}
                     >
-                      <i className="fa-solid fa-arrows-rotate me-1"></i> Sync All 58 Entries
+                      <i className="fa-solid fa-arrows-rotate me-1"></i> Sync Rent Entries
                     </button>
                   </td>
                 </tr>
@@ -416,7 +507,7 @@ export default function RentHistoryPage() {
                       </span>
                     </td>
                     <td className="py-3 text-nowrap">
-                      <div className="small fw-semibold">{rent.expense_date}</div>
+                      <div className="small fw-semibold">{formatDate(rent.expense_date)}</div>
                     </td>
                     <td className="py-3">
                       <span className={`badge px-2 py-1 ${getRentTypeBadgeClass(rent)}`} style={{ fontSize: '0.72rem' }}>
@@ -456,10 +547,13 @@ export default function RentHistoryPage() {
                         <i className="fa-solid fa-pen-to-square"></i>
                       </button>
                       <button
+                        type="button"
                         className="btn btn-sm btn-outline-danger rounded-circle"
                         style={{ width: '32px', height: '32px', padding: 0 }}
+                        disabled={deletingId === (rent._id || rent.id || rent.fund_id)}
                         onClick={() => handleDeleteRent(rent)}
                         title="Delete Rent Entry"
+                        aria-label={`Delete rent entry ${rent.fund_id || rent.expense_id}`}
                       >
                         <i className="fa-solid fa-trash-can"></i>
                       </button>

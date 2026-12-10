@@ -2,13 +2,13 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { budgetService } from '../services/budgetService';
-import { formatINR } from '../utils/constants';
+import { formatINR, getDefaultReportMonth } from '../utils/constants';
 
 export default function BudgetPage() {
   const { isAdmin } = useAuth();
   const { showToast } = useToast();
 
-  const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [month, setMonth] = useState(() => getDefaultReportMonth());
   const [targetUser, setTargetUser] = useState('global');
   const [budgetAmount, setBudgetAmount] = useState('');
   const [budgetData, setBudgetData] = useState(null);
@@ -29,6 +29,14 @@ export default function BudgetPage() {
   useEffect(() => {
     fetchBudget();
   }, [fetchBudget]);
+
+  useEffect(() => {
+    const syncMonth = (e) => {
+      if (e?.detail) setMonth(e.detail);
+    };
+    window.addEventListener('app:month-change', syncMonth);
+    return () => window.removeEventListener('app:month-change', syncMonth);
+  }, []);
 
   const handleSaveBudget = async () => {
     const parsed = parseFloat(budgetAmount);
@@ -69,11 +77,22 @@ export default function BudgetPage() {
           <p>Define monthly expenditure thresholds and monitor usage in real-time</p>
         </div>
         <div>
+          <label htmlFor="budgetMonthInput" className="visually-hidden">Budget Month</label>
           <input
+            id="budgetMonthInput"
+            name="budgetMonth"
             type="month"
+            aria-label="Budget Month"
             className="form-control"
             value={month}
-            onChange={(e) => setMonth(e.target.value)}
+            onChange={(e) => {
+              const val = e.target.value;
+              setMonth(val);
+              if (/^\d{4}-\d{2}$/.test(val)) {
+                localStorage.setItem('dashboard_report_month', val);
+                window.dispatchEvent(new CustomEvent('app:month-change', { detail: val }));
+              }
+            }}
           />
         </div>
       </div>
@@ -88,8 +107,10 @@ export default function BudgetPage() {
 
             {isAdmin && (
               <div className="mb-3">
-                <label className="form-label fw-semibold">Target Account Scope</label>
+                <label htmlFor="budgetTargetScope" className="form-label fw-semibold">Target Account Scope</label>
                 <select
+                  id="budgetTargetScope"
+                  name="targetUser"
                   className="form-select"
                   value={targetUser}
                   onChange={(e) => setTargetUser(e.target.value)}
@@ -103,10 +124,12 @@ export default function BudgetPage() {
             )}
 
             <div className="mb-3">
-              <label className="form-label fw-semibold">Budget Amount (₹) *</label>
+              <label htmlFor="budgetAmountInput" className="form-label fw-semibold">Budget Amount (₹) *</label>
               <div className="input-group">
                 <span className="input-group-text bg-light fw-bold">₹</span>
                 <input
+                  id="budgetAmountInput"
+                  name="budgetAmount"
                   type="number"
                   className="form-control"
                   placeholder="e.g. 50000"
@@ -145,7 +168,7 @@ export default function BudgetPage() {
             <div className="row g-3 my-3 text-center">
               <div className="col-4">
                 <span className="text-muted small d-block">Monthly Limit</span>
-                <h4 className="fw-bold text-dark mt-1">
+                <h4 className="fw-bold mt-1" style={{ color: 'var(--text-main, #0f172a)' }}>
                   {formatINR(budgetData?.budget || 0)}
                 </h4>
               </div>

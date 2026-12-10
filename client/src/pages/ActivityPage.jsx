@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { activityService } from '../services/activityService';
@@ -12,23 +12,34 @@ export default function ActivityPage() {
   const [loading, setLoading] = useState(true);
   const [selectedUser, setSelectedUser] = useState('all');
   const [totalRecords, setTotalRecords] = useState(0);
+  const abortRef = useRef(null);
 
   const fetchActivities = useCallback(async () => {
+    if (abortRef.current) abortRef.current.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     setLoading(true);
     try {
       const params = { limit: 50 };
       if (isAdmin && selectedUser !== 'all') {
         params.user = selectedUser;
       }
-      const data = await activityService.getActivities(params);
+      const data = await activityService.getActivities(params, { signal: controller.signal });
+      if (controller.signal.aborted) return;
       if (data.success) {
         setActivities(data.activities || []);
         setTotalRecords(data.total || 0);
       }
     } catch (err) {
+      if (err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED' || controller.signal.aborted) {
+        return;
+      }
       showToast('Error loading activity logs: ' + (err.response?.data?.message || err.message), 'error');
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) {
+        setLoading(false);
+      }
     }
   }, [isAdmin, selectedUser, showToast]);
 
@@ -36,7 +47,10 @@ export default function ActivityPage() {
     fetchActivities();
     const handleRefresh = () => fetchActivities();
     window.addEventListener('app:refresh', handleRefresh);
-    return () => window.removeEventListener('app:refresh', handleRefresh);
+    return () => {
+      if (abortRef.current) abortRef.current.abort();
+      window.removeEventListener('app:refresh', handleRefresh);
+    };
   }, [fetchActivities]);
 
   const getActionBadge = (type) => {
@@ -164,7 +178,7 @@ export default function ActivityPage() {
                       </div>
                       <div>
                         <div className="d-flex align-items-center gap-2 flex-wrap">
-                          <span className="fw-bold text-dark">{act.user_name}</span>
+                          <span className="fw-bold" style={{ color: 'var(--text-main, #0f172a)' }}>{act.user_name}</span>
                           <span className="badge bg-secondary-subtle text-secondary small">
                             {act.action}
                           </span>

@@ -24,14 +24,16 @@ if (!cached) {
 }
 
 // Persistent tombstone tracking for deleted expenses (safely handles serverless read-only filesystems)
-const TOMBSTONE_FILE = path.join(__dirname, '../../.deleted_expenses.json');
+const getTombstoneFile = () => process.env.TOMBSTONE_FILE || path.join(__dirname, '../../.deleted_expenses.json');
+const getDataStoreFile = () => process.env.DATA_STORE_FILE || path.join(__dirname, '../../data_store.json');
 const inMemoryDeletedIds = new Set();
 
 const loadDeletedIds = () => {
   const ids = new Set(inMemoryDeletedIds);
   try {
-    if (fs.existsSync(TOMBSTONE_FILE)) {
-      const raw = fs.readFileSync(TOMBSTONE_FILE, 'utf8');
+    const tombstoneFile = getTombstoneFile();
+    if (fs.existsSync(tombstoneFile)) {
+      const raw = fs.readFileSync(tombstoneFile, 'utf8');
       const list = JSON.parse(raw);
       if (Array.isArray(list)) list.forEach(id => ids.add(String(id)));
     }
@@ -44,11 +46,12 @@ const recordDeletedExpenseId = (id) => {
   const idStr = String(id);
   inMemoryDeletedIds.add(idStr);
   try {
+    const tombstoneFile = getTombstoneFile();
     const list = loadDeletedIds();
     if (!list.includes(idStr)) {
       list.push(idStr);
     }
-    fs.writeFileSync(TOMBSTONE_FILE, JSON.stringify(list, null, 2), 'utf8');
+    fs.writeFileSync(tombstoneFile, JSON.stringify(list, null, 2), 'utf8');
   } catch (e) {
     // Read-only filesystem in serverless environments is expected; in-memory set will retain tombstones
   }
@@ -68,6 +71,8 @@ const ensureInitialData = async () => {
     const Expense = require('../models/Expense');
     const Category = require('../models/Category');
     const Budget = require('../models/Budget');
+    const Fund = require('../models/Fund');
+    const Settlement = require('../models/Settlement');
 
     const userCount = await User.countDocuments();
     if (userCount > 0) {
@@ -80,6 +85,7 @@ const ensureInitialData = async () => {
     // Locate baseline snapshot
     let seedData = null;
     const candidates = [
+      getDataStoreFile(),
       path.join(__dirname, '../../data_store.json'),
       path.join(__dirname, '../../data_store.backup.json')
     ];
@@ -152,6 +158,30 @@ const ensureInitialData = async () => {
       }
     }
 
+    // 5. Funds
+    if (Array.isArray(seedData.funds) && seedData.funds.length > 0) {
+      for (const f of seedData.funds) {
+        const exists = await Fund.findOne({
+          $or: [{ _id: f._id }, { id: f.id }, { fund_id: f.fund_id }]
+        });
+        if (!exists) {
+          await Fund.create(f).catch(() => {});
+        }
+      }
+    }
+
+    // 6. Settlements
+    if (Array.isArray(seedData.settlements) && seedData.settlements.length > 0) {
+      for (const s of seedData.settlements) {
+        const exists = await Settlement.findOne({
+          $or: [{ _id: s._id }, { id: s.id }, { settlement_id: s.settlement_id }]
+        });
+        if (!exists) {
+          await Settlement.create(s).catch(() => {});
+        }
+      }
+    }
+
     console.log('✅ Baseline initialization complete in MongoDB.');
   } catch (err) {
     console.warn('Initial data setup notice:', err.message);
@@ -161,15 +191,27 @@ const ensureInitialData = async () => {
 // Wire Mongoose connection event listeners
 mongoose.connection.on('connected', () => {
   isMongoConnected = true;
+  connectionDiagnostic.status = 'connected';
+  connectionDiagnostic.reason = 'Connected successfully';
 });
 
 mongoose.connection.on('error', (err) => {
   isMongoConnected = false;
+  cached.conn = null;
+  cached.promise = null;
+  connectionDiagnostic.status = 'connection_failed';
+  connectionDiagnostic.reason = err?.message || 'MongoDB connection error';
   console.error('⚠️ MongoDB connection error:', err.message);
 });
 
 mongoose.connection.on('disconnected', () => {
   isMongoConnected = false;
+  cached.conn = null;
+  cached.promise = null;
+  if (connectionDiagnostic.status === 'connected') {
+    connectionDiagnostic.status = 'disconnected';
+    connectionDiagnostic.reason = 'MongoDB connection disconnected';
+  }
   console.warn('⚠️ MongoDB disconnected.');
 });
 
@@ -187,9 +229,12 @@ const sanitizeUri = (raw) => {
     const scheme = match[1];
     let rest = match[2];
     const lastAt = rest.lastIndexOf('@');
+    let authPrefix = '';
+    let hostAndRest = rest;
+
     if (lastAt !== -1) {
       const auth = rest.substring(0, lastAt);
-      let hostAndRest = rest.substring(lastAt + 1);
+      hostAndRest = rest.substring(lastAt + 1);
       const colonIdx = auth.indexOf(':');
       if (colonIdx !== -1) {
         const username = auth.substring(0, colonIdx);
@@ -198,23 +243,26 @@ const sanitizeUri = (raw) => {
           password = decodeURIComponent(password);
         } catch (e) {}
         const encodedPassword = encodeURIComponent(password);
-
-        // Ensure database name if missing or root
-        if (hostAndRest.includes('?')) {
-          const parts = hostAndRest.split('?');
-          let hostPart = parts[0];
-          const query = parts.slice(1).join('?');
-          if (!hostPart.includes('/') || hostPart.endsWith('/')) {
-            hostPart = hostPart.replace(/\/+$/, '') + '/expense_tracker';
-          }
-          hostAndRest = hostPart + '?' + query;
-        } else if (!hostPart.includes('/')) {
-          hostAndRest = hostAndRest + '/expense_tracker';
-        }
-
-        uri = scheme + username + ':' + encodedPassword + '@' + hostAndRest;
+        authPrefix = `${username}:${encodedPassword}@`;
+      } else {
+        authPrefix = `${auth}@`;
       }
     }
+
+    // Ensure database name if missing or root
+    if (hostAndRest.includes('?')) {
+      const parts = hostAndRest.split('?');
+      let hostPart = parts[0];
+      const query = parts.slice(1).join('?');
+      if (!hostPart.includes('/') || hostPart.endsWith('/')) {
+        hostPart = hostPart.replace(/\/+$/, '') + '/expense_tracker';
+      }
+      hostAndRest = hostPart + '?' + query;
+    } else if (!hostAndRest.includes('/') || hostAndRest.endsWith('/')) {
+      hostAndRest = hostAndRest.replace(/\/+$/, '') + '/expense_tracker';
+    }
+
+    uri = scheme + authPrefix + hostAndRest;
   }
 
   return uri;
@@ -250,23 +298,31 @@ const connectDB = async () => {
   if (cached.conn && mongoose.connection.readyState === 1) {
     isMongoConnected = true;
     connectionDiagnostic.status = 'connected';
+    connectionDiagnostic.reason = 'Connected successfully';
     return cached.conn;
   }
 
+  // Clear stale cached promise/connection if connection dropped
+  if (mongoose.connection.readyState !== 1 && mongoose.connection.readyState !== 2) {
+    cached.conn = null;
+    cached.promise = null;
+  }
+
+  const useMemoryDb = process.env.USE_MEMORY_DB === 'true';
   const isServerless = !!(process.env.VERCEL || process.env.NOW_BUILDER || process.env.AWS_LAMBDA_FUNCTION_NAME);
-  const rawUri = process.env.MONGODB_URI;
+  const rawUri = useMemoryDb ? '' : process.env.MONGODB_URI;
   const connUri = sanitizeUri(rawUri);
 
   // 1. Missing URI check
   if (!connUri) {
     connectionDiagnostic = {
       configured: false,
-      uriType: 'none',
-      status: 'missing_uri',
-      reason: 'MONGODB_URI is not defined in environment variables',
+      uriType: useMemoryDb ? 'memory' : 'none',
+      status: useMemoryDb ? 'initializing_memory_db' : 'missing_uri',
+      reason: useMemoryDb ? 'Using isolated development MongoDB' : 'MONGODB_URI is not defined in environment variables',
       lastChecked: new Date()
     };
-    if (isServerless || process.env.NODE_ENV === 'production') {
+    if (!useMemoryDb && (isServerless || process.env.NODE_ENV === 'production')) {
       isMongoConnected = false;
       console.error('❌ MONGODB_URI is missing or empty in Vercel environment variables.');
       console.error('👉 Please configure MONGODB_URI in Vercel Dashboard -> Settings -> Environment Variables.');
@@ -389,17 +445,25 @@ const connectDB = async () => {
       return null;
     }
     if (!mongoServerInstance) {
-      const localDbPath = path.join(__dirname, '../../.mongo_data');
-      if (!fs.existsSync(localDbPath)) fs.mkdirSync(localDbPath, { recursive: true });
-      try {
-        mongoServerInstance = await MongoMemoryServer.create({
-          instance: { dbPath: localDbPath, dbName: 'expense_tracker' }
-        });
-        console.log('💾 Development MongoDB storage active at .mongo_data');
-      } catch (e) {
+      const mongoDirEnv = process.env.MONGO_DATA_DIR;
+      if (mongoDirEnv === 'ephemeral') {
         mongoServerInstance = await MongoMemoryServer.create({
           instance: { dbName: 'expense_tracker' }
         });
+        console.log('💾 Isolated ephemeral MongoDB test instance active');
+      } else {
+        const localDbPath = mongoDirEnv || path.join(__dirname, '../../.mongo_data');
+        if (!fs.existsSync(localDbPath)) fs.mkdirSync(localDbPath, { recursive: true });
+        try {
+          mongoServerInstance = await MongoMemoryServer.create({
+            instance: { dbPath: localDbPath, dbName: 'expense_tracker' }
+          });
+          console.log(`💾 Development MongoDB storage active at ${localDbPath}`);
+        } catch (e) {
+          mongoServerInstance = await MongoMemoryServer.create({
+            instance: { dbName: 'expense_tracker' }
+          });
+        }
       }
     }
 
@@ -412,7 +476,10 @@ const connectDB = async () => {
     }
     cached.conn = await cached.promise;
     isMongoConnected = true;
+    connectionDiagnostic.configured = true;
+    connectionDiagnostic.uriType = 'memory';
     connectionDiagnostic.status = 'connected';
+    connectionDiagnostic.reason = 'Connected successfully';
     console.log('✅ Development MongoDB engine connected successfully.');
     await ensureInitialData();
     return cached.conn;
@@ -464,11 +531,38 @@ const syncExpenseStore = (action, payload) => {
     recordDeletedExpenseId(payload);
   } else if (action === 'bulk_delete' && Array.isArray(payload)) {
     payload.forEach(id => recordDeletedExpenseId(id));
+  } else if (action === 'clear' && Array.isArray(payload)) {
+    payload.forEach(doc => {
+      if (!doc) return;
+      if (typeof doc === 'string') {
+        recordDeletedExpenseId(doc);
+      } else {
+        if (doc._id) recordDeletedExpenseId(doc._id);
+        if (doc.id) recordDeletedExpenseId(doc.id);
+        if (doc.expense_id) recordDeletedExpenseId(doc.expense_id);
+      }
+    });
   }
+};
+
+const stopDB = async () => {
+  try {
+    await mongoose.disconnect();
+  } catch (e) {}
+  if (mongoServerInstance) {
+    try {
+      await mongoServerInstance.stop();
+    } catch (e) {}
+    mongoServerInstance = null;
+  }
+  cached.conn = null;
+  cached.promise = null;
+  isMongoConnected = false;
 };
 
 module.exports = {
   connectDB,
+  stopDB,
   getMongoStatus,
   getDiagnosticInfo,
   sanitizeUri,

@@ -1,11 +1,10 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { reportService } from '../services/reportService';
-import { userService } from '../services/userService';
 import { expenseService } from '../services/expenseService';
 import { useToast } from '../context/ToastContext';
-import { formatINR, formatDate } from '../utils/constants';
+import { formatINR, formatDate, getDefaultReportMonth } from '../utils/constants';
 import ExpenseDetailsModal from '../components/ExpenseDetailsModal';
 import ReceiptModal from '../components/ReceiptModal';
 import AddFundModal from '../components/AddFundModal';
@@ -21,11 +20,12 @@ export default function DashboardPage() {
   const navigate = useNavigate();
 
   const [selectedUserScope, setSelectedUserScope] = useState('all');
-  const [selectedMonth, setSelectedMonth] = useState(() => localStorage.getItem('dashboard_report_month') || '2026-10');
+  const [selectedMonth, setSelectedMonth] = useState(() => getDefaultReportMonth());
   const [trendYear, setTrendYear] = useState(2026);
   const [categoryScope, setCategoryScope] = useState('all');
   const [metrics, setMetrics] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
   // Modals & Navigation
   const [selectedExpense, setSelectedExpense] = useState(null);
@@ -33,23 +33,42 @@ export default function DashboardPage() {
   const [isAddFundOpen, setIsAddFundOpen] = useState(false);
   const [isSettlementOpen, setIsSettlementOpen] = useState(false);
 
+  const abortRef = useRef(null);
+
   const fetchDashboardData = useCallback(async () => {
+    if (abortRef.current) {
+      abortRef.current.abort();
+    }
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     setLoading(true);
+    setError('');
     try {
       const params = { month: selectedMonth };
       if (isAdmin && selectedUserScope !== 'all') {
         params.person = selectedUserScope;
       }
-      const data = await reportService.getSummaryMetrics(params);
+      const data = await reportService.getSummaryMetrics(params, { signal: controller.signal });
+      if (controller.signal.aborted) return;
       if (data.success) {
         setMetrics(data.metrics);
+      } else {
+        setError(data.message || 'Unable to load dashboard metrics.');
       }
     } catch (err) {
-      console.error('Error loading dashboard:', err);
+      if (err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED' || controller.signal.aborted) {
+        return;
+      }
+      const msg = err?.response?.data?.message || err?.message || 'Failed to load dashboard data.';
+      setError(msg);
+      showToast(msg, 'error');
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) {
+        setLoading(false);
+      }
     }
-  }, [isAdmin, selectedUserScope, selectedMonth]);
+  }, [isAdmin, selectedUserScope, selectedMonth, showToast]);
 
   useEffect(() => {
     fetchDashboardData();
@@ -61,6 +80,7 @@ export default function DashboardPage() {
     window.addEventListener('app:refresh', handleRefresh);
     window.addEventListener('app:month-change', handleMonthChange);
     return () => {
+      if (abortRef.current) abortRef.current.abort();
       window.removeEventListener('app:refresh', handleRefresh);
       window.removeEventListener('app:month-change', handleMonthChange);
     };
@@ -117,6 +137,15 @@ export default function DashboardPage() {
   const recentTransactions = metrics?.recentTransactions || [];
 
   const roleText = isAdmin ? 'MAIN ADMIN / OWNER' : 'SUB ADMIN / USER';
+  const scopeLabelMap = {
+    all: `All Members Dashboard — Welcome ${user?.name || 'Admin'}`,
+    bhavik: "Bhavik Bhai's Account Dashboard",
+    meet: "Meet's Account Dashboard",
+    harsh: "Harsh's Account Dashboard"
+  };
+  const dashboardTitle = isAdmin
+    ? (scopeLabelMap[selectedUserScope] || `Admin Dashboard — Welcome ${user?.name || 'Admin'}`)
+    : `Personal Dashboard — Welcome ${user?.name || 'Meet'}`;
 
   return (
     <div className="view-container active pb-5" style={{ maxWidth: '1440px', margin: '0 auto' }}>
@@ -125,7 +154,7 @@ export default function DashboardPage() {
         <div>
           <div className="d-flex align-items-center gap-2 flex-wrap mb-1">
             <h3 className="fw-bold mb-0" style={{ fontSize: '1.45rem', color: 'var(--text-main, #0f172a)', letterSpacing: '-0.02em' }}>
-              Personal Dashboard — Welcome {user?.name || 'Meet'}
+              {dashboardTitle}
             </h3>
             <span
               className="badge px-2 py-1"
@@ -213,9 +242,38 @@ export default function DashboardPage() {
         </div>
       )}
 
+      {/* Error Banner with Retry (B01 / S10) */}
+      {error && (
+        <div className="alert alert-danger glass-card d-flex align-items-center justify-content-between flex-wrap gap-2 mb-4" role="alert">
+          <div className="d-flex align-items-center gap-2">
+            <i className="fa-solid fa-triangle-exclamation fs-5"></i>
+            <div>
+              <strong>Dashboard Error: </strong>
+              <span>{error}</span>
+            </div>
+          </div>
+          <button type="button" className="btn btn-sm btn-danger" onClick={fetchDashboardData}>
+            <i className="fa-solid fa-rotate-right me-1"></i> Retry
+          </button>
+        </div>
+      )}
+
       {/* =========================================================================
           ROW 1: THREE PRIMARY FINANCIAL SUMMARY CARDS
           ========================================================================= */}
+      {loading && !metrics ? (
+        <div className="row g-3 mb-4">
+          {[1, 2, 3].map((n) => (
+            <div key={n} className="col-12 col-md-4">
+              <div className="card-fintech-sm p-4 h-100 placeholder-glow">
+                <span className="placeholder col-5 mb-2 rounded"></span>
+                <span className="placeholder col-8 py-3 mb-2 rounded d-block"></span>
+                <span className="placeholder col-6 rounded"></span>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : error && !metrics ? null : (
       <div className="row g-3 mb-4">
         {/* CARD 1: TOTAL FUNDS ADDED */}
         <div className="col-12 col-md-4">
@@ -341,27 +399,29 @@ export default function DashboardPage() {
           </div>
         </div>
       </div>
+      )}
 
       {/* =========================================================================
-          ROW 2: FOUR SECONDARY SUMMARY CARDS
+          ROW 2: FOUR SECONDARY SUMMARY CARDS (col-12 on <576px to prevent icon overlap)
           ========================================================================= */}
+      {!(error && !metrics) && (
       <div className="row g-3 mb-4">
         {/* 1. TODAY'S SPENDING */}
-        <div className="col-6 col-lg-3">
-          <div className="card-fintech-sm d-flex align-items-center justify-content-between">
-            <div className="d-flex align-items-center gap-3">
+        <div className="col-12 col-sm-6 col-lg-3">
+          <div className="card-fintech-sm d-flex align-items-center justify-content-between gap-2">
+            <div className="d-flex align-items-center gap-3 min-w-0">
               <div
-                className="rounded-3 d-flex align-items-center justify-content-center"
+                className="rounded-3 d-flex align-items-center justify-content-center flex-shrink-0"
                 style={{ width: '42px', height: '42px', background: 'rgba(37, 99, 235, 0.1)', color: '#2563eb', fontSize: '1.1rem' }}
               >
                 <i className="fa-regular fa-calendar"></i>
               </div>
-              <div>
-                <div className="text-uppercase fw-semibold" style={{ fontSize: '0.68rem', color: '#64748b', letterSpacing: '0.04em' }}>
+              <div className="min-w-0">
+                <div className="text-uppercase fw-semibold" style={{ fontSize: '0.68rem', color: 'var(--text-muted, #64748b)', letterSpacing: '0.04em' }}>
                   TODAY'S SPENDING
                 </div>
                 <div className="fw-bold fs-5" style={{ color: 'var(--text-main, #0f172a)' }}>
-                  {formatINR(todaySpending)}
+                  {loading && !metrics ? '...' : formatINR(todaySpending)}
                 </div>
                 <div className="small text-muted" style={{ fontSize: '0.72rem' }}>
                   Today's out-flow
@@ -369,7 +429,7 @@ export default function DashboardPage() {
               </div>
             </div>
             <div
-              className="rounded-3 d-flex align-items-center justify-content-center"
+              className="rounded-3 d-flex align-items-center justify-content-center flex-shrink-0"
               style={{ width: '32px', height: '32px', background: 'rgba(16, 185, 129, 0.1)', color: '#10b981', fontSize: '0.85rem' }}
             >
               <i className="fa-solid fa-arrow-trend-up"></i>
@@ -378,29 +438,29 @@ export default function DashboardPage() {
         </div>
 
         {/* 2. THIS MONTH'S SPEND */}
-        <div className="col-6 col-lg-3">
-          <div className="card-fintech-sm d-flex align-items-center justify-content-between">
-            <div className="d-flex align-items-center gap-3">
+        <div className="col-12 col-sm-6 col-lg-3">
+          <div className="card-fintech-sm d-flex align-items-center justify-content-between gap-2">
+            <div className="d-flex align-items-center gap-3 min-w-0">
               <div
-                className="rounded-3 d-flex align-items-center justify-content-center"
+                className="rounded-3 d-flex align-items-center justify-content-center flex-shrink-0"
                 style={{ width: '42px', height: '42px', background: 'rgba(139, 92, 246, 0.1)', color: '#8b5cf6', fontSize: '1.1rem' }}
               >
                 <i className="fa-solid fa-chart-column"></i>
               </div>
-              <div>
-                <div className="text-uppercase fw-semibold" style={{ fontSize: '0.68rem', color: '#64748b', letterSpacing: '0.04em' }}>
+              <div className="min-w-0">
+                <div className="text-uppercase fw-semibold" style={{ fontSize: '0.68rem', color: 'var(--text-muted, #64748b)', letterSpacing: '0.04em' }}>
                   THIS MONTH'S SPEND
                 </div>
                 <div className="fw-bold fs-5" style={{ color: 'var(--text-main, #0f172a)' }}>
-                  {formatINR(monthlySpending)}
+                  {loading && !metrics ? '...' : formatINR(monthlySpending)}
                 </div>
                 <div className="small text-muted" style={{ fontSize: '0.72rem' }}>
-                  Target: {formatINR(monthlyBudget)}
+                  Target: {loading && !metrics ? '...' : formatINR(monthlyBudget)}
                 </div>
               </div>
             </div>
             <div
-              className="rounded-3 d-flex align-items-center justify-content-center"
+              className="rounded-3 d-flex align-items-center justify-content-center flex-shrink-0"
               style={{ width: '32px', height: '32px', background: 'rgba(139, 92, 246, 0.1)', color: '#8b5cf6', fontSize: '0.85rem' }}
             >
               <i className="fa-solid fa-arrow-trend-up"></i>
@@ -409,29 +469,29 @@ export default function DashboardPage() {
         </div>
 
         {/* 3. SETTLEMENTS SUMMARY */}
-        <div className="col-6 col-lg-3">
-          <div className="card-fintech-sm d-flex align-items-center justify-content-between">
-            <div className="d-flex align-items-center gap-3">
+        <div className="col-12 col-sm-6 col-lg-3">
+          <div className="card-fintech-sm d-flex align-items-center justify-content-between gap-2">
+            <div className="d-flex align-items-center gap-3 min-w-0">
               <div
-                className="rounded-3 d-flex align-items-center justify-content-center"
+                className="rounded-3 d-flex align-items-center justify-content-center flex-shrink-0"
                 style={{ width: '42px', height: '42px', background: 'rgba(6, 182, 212, 0.1)', color: '#06b6d4', fontSize: '1.1rem' }}
               >
                 <i className="fa-solid fa-users"></i>
               </div>
-              <div>
-                <div className="text-uppercase fw-semibold" style={{ fontSize: '0.68rem', color: '#64748b', letterSpacing: '0.04em' }}>
+              <div className="min-w-0">
+                <div className="text-uppercase fw-semibold" style={{ fontSize: '0.68rem', color: 'var(--text-muted, #64748b)', letterSpacing: '0.04em' }}>
                   SETTLEMENTS SUMMARY
                 </div>
                 <div className="fw-bold fs-5" style={{ color: 'var(--text-main, #0f172a)' }}>
-                  {formatINR(settlementNet)}
+                  {loading && !metrics ? '...' : formatINR(settlementNet)}
                 </div>
                 <div className="small text-muted" style={{ fontSize: '0.72rem' }}>
-                  Paid: {formatINR(settlementPaid)} | Recv: {formatINR(settlementRecv)}
+                  {loading && !metrics ? 'Loading...' : `Paid: ${formatINR(settlementPaid)} | Recv: ${formatINR(settlementRecv)}`}
                 </div>
               </div>
             </div>
             <div
-              className="rounded-3 d-flex align-items-center justify-content-center"
+              className="rounded-3 d-flex align-items-center justify-content-center flex-shrink-0"
               style={{ width: '32px', height: '32px', background: 'rgba(6, 182, 212, 0.1)', color: '#06b6d4', fontSize: '0.85rem' }}
             >
               <i className="fa-solid fa-users"></i>
@@ -440,21 +500,21 @@ export default function DashboardPage() {
         </div>
 
         {/* 4. PENDING SETTLEMENTS */}
-        <div className="col-6 col-lg-3">
-          <div className="card-fintech-sm d-flex align-items-center justify-content-between">
-            <div className="d-flex align-items-center gap-3">
+        <div className="col-12 col-sm-6 col-lg-3">
+          <div className="card-fintech-sm d-flex align-items-center justify-content-between gap-2">
+            <div className="d-flex align-items-center gap-3 min-w-0">
               <div
-                className="rounded-3 d-flex align-items-center justify-content-center"
+                className="rounded-3 d-flex align-items-center justify-content-center flex-shrink-0"
                 style={{ width: '42px', height: '42px', background: 'rgba(245, 158, 11, 0.1)', color: '#f59e0b', fontSize: '1.1rem' }}
               >
                 <i className="fa-regular fa-clock"></i>
               </div>
-              <div>
-                <div className="text-uppercase fw-semibold" style={{ fontSize: '0.68rem', color: '#64748b', letterSpacing: '0.04em' }}>
+              <div className="min-w-0">
+                <div className="text-uppercase fw-semibold" style={{ fontSize: '0.68rem', color: 'var(--text-muted, #64748b)', letterSpacing: '0.04em' }}>
                   PENDING SETTLEMENTS
                 </div>
                 <div className="fw-bold fs-5" style={{ color: 'var(--text-main, #0f172a)' }}>
-                  {formatINR(pendingSettlements)}
+                  {loading && !metrics ? '...' : formatINR(pendingSettlements)}
                 </div>
                 <div className="small text-muted" style={{ fontSize: '0.72rem' }}>
                   {pendingCount} pending actions
@@ -462,7 +522,7 @@ export default function DashboardPage() {
               </div>
             </div>
             <div
-              className="rounded-3 d-flex align-items-center justify-content-center"
+              className="rounded-3 d-flex align-items-center justify-content-center flex-shrink-0"
               style={{ width: '32px', height: '32px', background: 'rgba(245, 158, 11, 0.1)', color: '#f59e0b', fontSize: '0.85rem' }}
             >
               <i className="fa-regular fa-clock"></i>
@@ -470,6 +530,7 @@ export default function DashboardPage() {
           </div>
         </div>
       </div>
+      )}
 
       {/* =========================================================================
           ROW 3: SETTLE UP RECONCILIATION WIDE PANEL
@@ -512,18 +573,18 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        {/* 4 Inner Stat Pills matching Screenshot */}
+        {/* 4 Inner Stat Pills (col-12 on <576px to avoid crowding) */}
         <div className="row g-3 pt-1">
-          <div className="col-6 col-md-3">
+          <div className="col-12 col-sm-6 col-md-3">
             <div className="reconcile-stat-pill">
-              <div>
-                <span className="text-uppercase fw-semibold" style={{ fontSize: '0.68rem', color: '#64748b' }}>TOTAL FUNDS</span>
+              <div className="min-w-0">
+                <span className="text-uppercase fw-semibold" style={{ fontSize: '0.68rem', color: 'var(--text-muted, #64748b)' }}>TOTAL FUNDS</span>
                 <div className="fw-bold fs-6 mt-1" style={{ color: '#10b981' }}>
-                  ₹{totalFunds.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                  {loading && !metrics ? '...' : `₹${totalFunds.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`}
                 </div>
               </div>
               <div
-                className="rounded-circle d-flex align-items-center justify-content-center"
+                className="rounded-circle d-flex align-items-center justify-content-center flex-shrink-0"
                 style={{ width: '32px', height: '32px', background: 'rgba(16, 185, 129, 0.15)', color: '#10b981', fontSize: '0.85rem' }}
               >
                 <i className="fa-solid fa-wallet"></i>
@@ -531,16 +592,16 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          <div className="col-6 col-md-3">
+          <div className="col-12 col-sm-6 col-md-3">
             <div className="reconcile-stat-pill">
-              <div>
-                <span className="text-uppercase fw-semibold" style={{ fontSize: '0.68rem', color: '#64748b' }}>TOTAL EXPENSES</span>
+              <div className="min-w-0">
+                <span className="text-uppercase fw-semibold" style={{ fontSize: '0.68rem', color: 'var(--text-muted, #64748b)' }}>TOTAL EXPENSES</span>
                 <div className="fw-bold fs-6 mt-1" style={{ color: '#f43f5e' }}>
-                  ₹{totalSpending.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                  {loading && !metrics ? '...' : `₹${totalSpending.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`}
                 </div>
               </div>
               <div
-                className="rounded-circle d-flex align-items-center justify-content-center"
+                className="rounded-circle d-flex align-items-center justify-content-center flex-shrink-0"
                 style={{ width: '32px', height: '32px', background: 'rgba(244, 63, 94, 0.15)', color: '#f43f5e', fontSize: '0.85rem' }}
               >
                 <i className="fa-solid fa-file-invoice"></i>
@@ -548,16 +609,16 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          <div className="col-6 col-md-3">
+          <div className="col-12 col-sm-6 col-md-3">
             <div className="reconcile-stat-pill">
-              <div>
-                <span className="text-uppercase fw-semibold" style={{ fontSize: '0.68rem', color: '#64748b' }}>AVAILABLE BALANCE</span>
+              <div className="min-w-0">
+                <span className="text-uppercase fw-semibold" style={{ fontSize: '0.68rem', color: 'var(--text-muted, #64748b)' }}>AVAILABLE BALANCE</span>
                 <div className="fw-bold fs-6 mt-1" style={{ color: availableBalance >= 0 ? '#3b82f6' : '#f43f5e' }}>
-                  {availableBalance < 0 ? '-' : ''}₹{Math.abs(availableBalance).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                  {loading && !metrics ? '...' : `${availableBalance < 0 ? '-' : ''}₹${Math.abs(availableBalance).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`}
                 </div>
               </div>
               <div
-                className="rounded-circle d-flex align-items-center justify-content-center"
+                className="rounded-circle d-flex align-items-center justify-content-center flex-shrink-0"
                 style={{ width: '32px', height: '32px', background: 'rgba(59, 130, 246, 0.15)', color: '#3b82f6', fontSize: '0.85rem' }}
               >
                 <i className="fa-solid fa-coins"></i>
@@ -565,16 +626,16 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          <div className="col-6 col-md-3">
+          <div className="col-12 col-sm-6 col-md-3">
             <div className="reconcile-stat-pill">
-              <div>
-                <span className="text-uppercase fw-semibold" style={{ fontSize: '0.68rem', color: '#64748b' }}>UNSETTLED AMOUNT</span>
+              <div className="min-w-0">
+                <span className="text-uppercase fw-semibold" style={{ fontSize: '0.68rem', color: 'var(--text-muted, #64748b)' }}>UNSETTLED AMOUNT</span>
                 <div className="fw-bold fs-6 mt-1" style={{ color: '#f59e0b' }}>
-                  ₹{pendingSettlements.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                  {loading && !metrics ? '...' : `₹${pendingSettlements.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`}
                 </div>
               </div>
               <div
-                className="rounded-circle d-flex align-items-center justify-content-center"
+                className="rounded-circle d-flex align-items-center justify-content-center flex-shrink-0"
                 style={{ width: '32px', height: '32px', background: 'rgba(245, 158, 11, 0.15)', color: '#f59e0b', fontSize: '0.85rem' }}
               >
                 <i className="fa-regular fa-clock"></i>
@@ -585,11 +646,11 @@ export default function DashboardPage() {
       </div>
 
       {/* =========================================================================
-          ROW 4: THREE ANALYTICS PANELS (IN ONE ROW ON DESKTOP)
+          ROW 4: CHARTS & RECENT TRANSACTIONS (No clipping at 1440x900 or 375x812)
           ========================================================================= */}
       <div className="row g-3 mb-4">
         {/* PANEL 1: MONTHLY EXPENSE TREND */}
-        <div className="col-12 col-lg-4">
+        <div className="col-12 col-xl-6">
           <div className="analytics-panel-card d-flex flex-column justify-content-between">
             <div className="d-flex align-items-center justify-content-between mb-3">
               <div className="d-flex align-items-center gap-2">
@@ -599,11 +660,13 @@ export default function DashboardPage() {
                 </h6>
               </div>
               <select
+                id="dashboardTrendYear"
+                name="trendYear"
                 aria-label="Monthly Trend Year"
                 value={trendYear}
                 onChange={(e) => setTrendYear(Number(e.target.value))}
-                className="px-2 py-0 rounded border small text-muted"
-                style={{ fontSize: '0.75rem', cursor: 'pointer', background: 'var(--hover-bg, #f8fafc)', outline: 'none' }}
+                className="px-2 py-0 rounded border small"
+                style={{ fontSize: '0.75rem', cursor: 'pointer', background: 'var(--hover-bg, #f8fafc)', color: 'var(--text-main, #0f172a)', outline: 'none' }}
               >
                 <option value={2026}>2026</option>
                 <option value={2025}>2025</option>
@@ -617,7 +680,7 @@ export default function DashboardPage() {
         </div>
 
         {/* PANEL 2: EXPENSE BY CATEGORY */}
-        <div className="col-12 col-lg-4">
+        <div className="col-12 col-xl-6">
           <div className="analytics-panel-card d-flex flex-column justify-content-between">
             <div className="d-flex align-items-center justify-content-between mb-3">
               <div className="d-flex align-items-center gap-2">
@@ -627,27 +690,36 @@ export default function DashboardPage() {
                 </h6>
               </div>
               <select
+                id="dashboardCategoryScope"
+                name="categoryScope"
                 aria-label="Category Breakdown Scope"
                 value={categoryScope}
                 onChange={(e) => setCategoryScope(e.target.value)}
-                className="px-2 py-0 rounded border small text-muted"
-                style={{ fontSize: '0.75rem', cursor: 'pointer', background: 'var(--hover-bg, #f8fafc)', outline: 'none' }}
+                className="px-2 py-0 rounded border small"
+                style={{ fontSize: '0.75rem', cursor: 'pointer', background: 'var(--hover-bg, #f8fafc)', color: 'var(--text-main, #0f172a)', outline: 'none' }}
               >
                 <option value="all">All Time</option>
                 <option value="month">This Month</option>
               </select>
             </div>
-            <div style={{ height: '230px', width: '100%' }}>
-              <CategoryDoughnutChart
-                data={categoryScope === 'month' ? metrics?.monthlyCategoryBreakdown : metrics?.categoryBreakdown}
-                total={categoryScope === 'month' ? monthlySpending : totalSpending}
-              />
+            <div style={{ minHeight: '230px', width: '100%' }}>
+              {loading && !metrics ? (
+                <div className="h-100 d-flex align-items-center justify-content-center text-muted small py-5">
+                  <span className="spinner-border spinner-border-sm text-primary me-2"></span>
+                  Loading category breakdown...
+                </div>
+              ) : (
+                <CategoryDoughnutChart
+                  data={categoryScope === 'month' ? metrics?.monthlyCategoryBreakdown : metrics?.categoryBreakdown}
+                  total={categoryScope === 'month' ? monthlySpending : totalSpending}
+                />
+              )}
             </div>
           </div>
         </div>
 
         {/* PANEL 3: RECENT TRANSACTIONS */}
-        <div className="col-12 col-lg-4">
+        <div className="col-12">
           <div className="analytics-panel-card d-flex flex-column justify-content-between">
             <div className="d-flex align-items-center justify-content-between mb-3">
               <div className="d-flex align-items-center gap-2">
@@ -657,6 +729,7 @@ export default function DashboardPage() {
                 </h6>
               </div>
               <button
+                type="button"
                 className="btn btn-sm btn-link p-0 text-primary text-decoration-none fw-semibold"
                 style={{ fontSize: '0.78rem' }}
                 onClick={() => navigate('/expenses')}
@@ -665,50 +738,54 @@ export default function DashboardPage() {
               </button>
             </div>
 
-            {/* Table of Recent Transactions matching Screenshot */}
-            <div className="table-responsive" style={{ maxHeight: '230px' }}>
-              <table className="table table-hover align-middle mb-0" style={{ fontSize: '0.78rem' }}>
-                <thead style={{ color: '#94a3b8', fontSize: '0.72rem', borderBottom: '1px solid var(--border-color, #e2e8f0)' }}>
+            {/* Table of Recent Transactions */}
+            <div className="table-responsive" style={{ maxHeight: '320px' }}>
+              <table className="table table-hover align-middle mb-0" style={{ fontSize: '0.82rem' }}>
+                <thead style={{ fontSize: '0.72rem', borderBottom: '1px solid var(--border-color, #e2e8f0)' }}>
                   <tr>
-                    <th className="py-1 px-2 font-monospace fw-normal">Date</th>
-                    <th className="py-1 px-2 fw-normal">Title</th>
-                    <th className="py-1 px-2 fw-normal">Category</th>
-                    <th className="py-1 px-2 fw-normal text-end">Amount</th>
-                    <th className="py-1 px-2 fw-normal">User</th>
+                    <th className="py-2 px-2 font-monospace fw-semibold">Date</th>
+                    <th className="py-2 px-2 fw-semibold">Title</th>
+                    <th className="py-2 px-2 fw-semibold">Category</th>
+                    <th className="py-2 px-2 fw-semibold text-end">Amount</th>
+                    <th className="py-2 px-2 fw-semibold">User</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {recentTransactions.length > 0 ? (
-                    recentTransactions.slice(0, 5).map((t) => {
+                  {loading && !metrics ? (
+                    <tr>
+                      <td colSpan="5" className="text-center py-4 text-muted">
+                        <span className="spinner-border spinner-border-sm text-primary me-2"></span>
+                        Loading recent transactions...
+                      </td>
+                    </tr>
+                  ) : recentTransactions.length > 0 ? (
+                    recentTransactions.slice(0, 8).map((t) => {
                       const iconDetails = getCategoryIconDetails(t.category);
                       const isFund = t.txn_type === 'fund';
                       return (
                         <tr
                           key={t._id || t.id}
                           style={{ cursor: 'pointer', borderBottom: '1px solid var(--border-color, #f1f5f9)' }}
-                          onClick={() => {
-                            if (!isFund) setSelectedExpense(t);
-                            else navigate('/funds');
-                          }}
+                          onClick={() => setSelectedExpense(t)}
                         >
                           <td className="py-2 px-2 text-nowrap">
-                            <div className="d-flex align-items-center gap-1">
-                              <span style={{ color: iconDetails.color, fontSize: '0.75rem' }}>
+                            <div className="d-flex align-items-center gap-2">
+                              <span style={{ color: iconDetails.color, fontSize: '0.8rem' }}>
                                 <i className={iconDetails.icon}></i>
                               </span>
                               <span className="text-muted">{formatDate(t.date || t.expense_date)}</span>
                             </div>
                           </td>
-                          <td className="py-2 px-2 fw-semibold text-truncate" style={{ maxWidth: '80px', color: 'var(--text-main, #0f172a)' }}>
-                            {t.title}
+                          <td className="py-2 px-2 fw-semibold" style={{ maxWidth: '240px', color: 'var(--text-main, #0f172a)' }}>
+                            <span className="text-truncate d-block" title={t.title}>{t.title}</span>
                           </td>
-                          <td className="py-2 px-2 text-muted text-truncate" style={{ maxWidth: '80px' }}>
-                            {t.category}
+                          <td className="py-2 px-2 text-muted">
+                            <span className="badge bg-secondary-subtle text-secondary">{t.category}</span>
                           </td>
                           <td className="py-2 px-2 text-end fw-bold text-nowrap" style={{ color: isFund ? '#10b981' : '#f43f5e' }}>
                             {isFund ? `+${formatINR(t.amount)}` : `${formatINR(t.amount)}`}
                           </td>
-                          <td className="py-2 px-2 text-muted text-truncate" style={{ maxWidth: '75px' }}>
+                          <td className="py-2 px-2 text-muted text-nowrap">
                             {t.user_name || t.person || 'Admin'}
                           </td>
                         </tr>

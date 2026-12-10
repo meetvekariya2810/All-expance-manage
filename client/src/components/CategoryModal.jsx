@@ -71,8 +71,10 @@ export default function CategoryModal({
               )}
 
               <div className="mb-3">
-                <label className="form-label fw-semibold">Category Name *</label>
+                <label htmlFor="catNameInput" className="form-label fw-semibold">Category Name *</label>
                 <input
+                  id="catNameInput"
+                  name="category_name"
                   type="text"
                   className="form-control"
                   placeholder="e.g. Travel, Gym, Groceries"
@@ -83,12 +85,14 @@ export default function CategoryModal({
               </div>
 
               <div className="mb-3">
-                <label className="form-label fw-semibold">FontAwesome Icon Class</label>
+                <label htmlFor="catIconInput" className="form-label fw-semibold">FontAwesome Icon Class</label>
                 <div className="input-group">
                   <span className="input-group-text bg-light">
                     <i className={`fa-solid ${icon || 'fa-tag'}`}></i>
                   </span>
                   <input
+                    id="catIconInput"
+                    name="icon"
                     type="text"
                     className="form-control"
                     placeholder="e.g. fa-utensils, fa-plane, fa-car"

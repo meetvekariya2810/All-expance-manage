@@ -1,7 +1,7 @@
 import api from './api';
 
 export const searchService = {
-  globalSearch: async (query) => {
+  globalSearch: async (query, options = {}) => {
     if (!query || !query.trim()) {
       return {
         success: true,
@@ -16,7 +16,10 @@ export const searchService = {
         }
       };
     }
-    const res = await api.get('/search', { params: { q: query.trim() } });
+    const res = await api.get('/search', {
+      params: { q: query.trim() },
+      signal: options.signal
+    });
     return res.data;
   }
 };

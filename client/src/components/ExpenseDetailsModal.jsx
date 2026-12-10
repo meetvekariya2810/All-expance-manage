@@ -10,6 +10,12 @@ export default function ExpenseDetailsModal({
 }) {
   if (!expense) return null;
 
+  const isFund = expense.txn_type === 'fund' || expense.transaction_type === 'Credit';
+  const displayDate = formatDate(expense.expense_date || expense.date);
+  const displayTime = expense.expense_time || expense.time || '12:00';
+  const displayMember = expense.created_by || expense.user_name || expense.person_name || expense.person || 'Member';
+  const displayId = expense.expense_id || expense.fund_id || expense.id;
+
   return (
     <div
       className="modal fade show d-block"
@@ -21,7 +27,7 @@ export default function ExpenseDetailsModal({
           <div className="modal-header border-0 pb-2">
             <div>
               <span className="badge bg-primary-subtle text-primary mb-1">
-                {expense.expense_id || expense.id}
+                {displayId}
               </span>
               <h4 className="modal-title fw-bold mb-0">{expense.title}</h4>
             </div>
@@ -39,24 +45,26 @@ export default function ExpenseDetailsModal({
                 <div className="glass-card p-3 h-100">
                   <div className="d-flex align-items-center justify-content-between">
                     <span className="text-muted small">Transaction Amount</span>
-                    {expense.transaction_type && (
-                      <span className={`badge ${expense.transaction_type === 'Credit' ? 'bg-success' : 'bg-danger'}`}>
-                        {expense.transaction_type}
+                    {(expense.transaction_type || isFund) && (
+                      <span className={`badge ${isFund ? 'bg-success' : 'bg-danger'}`}>
+                        {expense.transaction_type || (isFund ? 'Credit' : 'Debit')}
                       </span>
                     )}
                   </div>
-                  <h3 className={`${expense.transaction_type === 'Credit' ? 'text-success' : 'text-primary'} fw-bold mb-0 mt-1`}>
-                    {expense.transaction_type === 'Credit' ? `+${formatINR(expense.amount)}` : formatINR(expense.amount)}
+                  <h3 className={`${isFund ? 'text-success' : 'text-primary'} fw-bold mb-0 mt-1`}>
+                    {isFund ? `+${formatINR(expense.amount)}` : formatINR(expense.amount)}
                   </h3>
                 </div>
               </div>
 
               <div className="col-sm-6">
                 <div className="glass-card p-3 h-100">
-                  <span className="text-muted small d-block">Created By / User</span>
+                  <span className="text-muted small d-block">
+                    {isFund ? 'Contributor / Member' : 'Created By / User'}
+                  </span>
                   <h5 className="fw-bold mb-0 mt-1 d-flex align-items-center gap-2">
                     <i className="fa-solid fa-user-circle text-primary"></i>
-                    <span>{expense.created_by || expense.user_name || 'Member'}</span>
+                    <span>{displayMember}</span>
                   </h5>
                   {expense.created_at && (
                     <small className="text-muted d-block mt-1">
@@ -89,10 +97,10 @@ export default function ExpenseDetailsModal({
               </div>
 
               <div className="col-sm-4 col-12">
-                <div className="text-muted small">Date & Time</div>
+                <div className="text-muted small">Date &amp; Time</div>
                 <div className="fw-semibold">
                   <i className="fa-solid fa-calendar text-muted me-1"></i>
-                  {formatDate(expense.expense_date)} at {expense.expense_time || '12:00'}
+                  {displayDate} at {displayTime}
                 </div>
               </div>
 
@@ -162,7 +170,7 @@ export default function ExpenseDetailsModal({
               )}
             </div>
             <div className="d-flex gap-2">
-              {onEdit && (
+              {!isFund && onEdit && (
                 <button
                   type="button"
                   className="btn btn-sm btn-primary-custom"

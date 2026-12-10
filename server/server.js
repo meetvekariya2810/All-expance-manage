@@ -52,11 +52,14 @@ app.use('/api', async (req, res, next) => {
 
   if (!getMongoStatus()) {
     const diagnostic = getDiagnosticInfo();
+    const reason = (diagnostic.status === 'connected' || diagnostic.reason === 'Connected successfully')
+      ? `Database connection offline (readyState=${diagnostic.readyState})`
+      : (diagnostic.reason || 'Database connection offline');
     return res.status(503).json({
       success: false,
       message: 'MongoDB Atlas connection failed. Please check MONGODB_URI and Atlas network access.',
       database: 'unavailable',
-      reason: diagnostic.reason || 'Database connection offline'
+      reason
     });
   }
   next();
@@ -85,6 +88,10 @@ app.get('/api/health', async (req, res) => {
     });
   }
 
+  const reason = (diagnostic.status === 'connected' || diagnostic.reason === 'Connected successfully')
+    ? `Database unavailable (readyState=${diagnostic.readyState})`
+    : (diagnostic.reason || 'Database unavailable');
+
   return res.status(503).json({
     status: 'degraded',
     database: 'disconnected',
@@ -93,7 +100,8 @@ app.get('/api/health', async (req, res) => {
     diagnostics: {
       configured: diagnostic.configured,
       uriType: diagnostic.uriType,
-      reason: diagnostic.reason || 'Database unavailable'
+      readyState: diagnostic.readyState,
+      reason
     },
     timestamp: new Date()
   });
@@ -112,9 +120,16 @@ app.use('/api/settlements', settlementRoutes);
 app.use('/api/search', searchRoutes);
 
 // Static uploads directory for receipts
+const customUploadsDir = process.env.UPLOAD_DIR;
 const serverUploadsDir = path.join(__dirname, 'uploads');
 const publicUploadsDir = path.join(__dirname, '../public/uploads');
 
+if (customUploadsDir) {
+  if (!fs.existsSync(customUploadsDir)) {
+    fs.mkdirSync(customUploadsDir, { recursive: true });
+  }
+  app.use('/uploads', express.static(customUploadsDir));
+}
 if (fs.existsSync(serverUploadsDir)) {
   app.use('/uploads', express.static(serverUploadsDir));
 }
